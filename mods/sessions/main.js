@@ -304,6 +304,16 @@ const WELCOME_TOOLS = [
   ["lazygit", "command -v lazygit", "Changes opens lazygit beside Claude.", "brew install lazygit"],
 ];
 const WELCOME_SKILLS = ["pr-autofix", "pr-fix", "update-branch", "spin-off"];
+const SKILLS_DIR = () => `${home()}/.claude/skills/firehouse`;
+// Replaces ~/.claude/skills/firehouse with skills/firehouse from the release of version $1.
+const SKILLS_SCRIPT = `set -e
+D="$HOME/.claude/skills/firehouse"
+T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
+curl -fsSL -o "$T/release.tar.gz" "https://github.com/frodsan/firehouse/archive/refs/tags/v$1.tar.gz" || { echo "Could not download Firehouse $1 from GitHub." >&2; exit 1; }
+tar -xzf "$T/release.tar.gz" -C "$T"
+mkdir -p "$HOME/.claude/skills"
+rm -rf "$D.new"; cp -R "$T"/firehouse-*/skills/firehouse "$D.new"
+rm -rf "$D"; mv "$D.new" "$D"`;
 
 async function branchSlug(text, folder) {
   const repo = base(folder).toLowerCase().split(/[^a-z0-9]+/);
@@ -2335,8 +2345,21 @@ export default class Sessions extends View {
       });
     }
     cx.spawn(async (cx) => {
-      const results = await Promise.all(WELCOME_SKILLS.map((name) => exec("test", ["-e", `${home()}/.claude/skills/firehouse/skills/${name}/SKILL.md`]).then((r) => r.code === 0).catch(() => false)));
+      const results = await Promise.all(WELCOME_SKILLS.map((name) => exec("test", ["-e", `${SKILLS_DIR()}/skills/${name}/SKILL.md`]).then((r) => r.code === 0).catch(() => false)));
       this.checks.skills = results.every(Boolean);
+      this.skillsLinked = (await exec("test", ["-L", SKILLS_DIR()]).catch(() => null))?.code === 0;
+      cx.notify();
+    });
+  }
+
+  installSkills(cx) {
+    if (this.skillsJob === "working") return;
+    this.skillsJob = "working";
+    cx.spawn(async (cx) => {
+      const { version } = await readFirehouse();
+      const r = version ? await exec("sh", ["-c", SKILLS_SCRIPT, "sh", version]).catch((e) => ({ code: 1, stderr: String(e) })) : { code: 1, stderr: "No VERSION in ~/.config/herdr-app/firehouse." };
+      this.skillsJob = r.code === 0 ? "done" : `Could not install the skills: ${(r.stderr || r.stdout || "").trim().split("\n").pop() || "unknown error"}`;
+      this.checkWelcome(cx);
       cx.notify();
     });
   }
@@ -2411,7 +2434,13 @@ export default class Sessions extends View {
                   .child(label);
               }))),
             ...WELCOME_TOOLS.map(([name, , what, install]) => check(this.checks[name], name, this.checks[name] === false ? `${what} Install: ${install}` : what)),
-            check(this.checks.skills, "Claude skills", this.checks.skills === false ? "Auto-fix and /firehouse:spin-off need the firehouse plugin in ~/.claude/skills/firehouse. Copy skills/firehouse from the Firehouse repo there." : "The firehouse plugin: /firehouse:pr-autofix for auto-fix, /firehouse:pr-fix for the PR panel, /firehouse:update-branch and /firehouse:spin-off."),
+            check(this.checks.skills, "Claude skills",
+              this.skillsJob && this.skillsJob !== "working" && this.skillsJob !== "done" ? this.skillsJob
+                : this.checks.skills === false ? "Auto-fix and /firehouse:spin-off need the firehouse plugin in ~/.claude/skills/firehouse. Install copies it from this Firehouse release."
+                : "The firehouse plugin: /firehouse:pr-autofix for auto-fix, /firehouse:pr-fix for the PR panel, /firehouse:update-branch and /firehouse:spin-off.",
+              this.checks.skills == null || this.skillsLinked ? null
+                : this.skillsJob === "working" ? div().flex_none().px(10).py(4).text_size(12).text_color(t.dim).child(this.checks.skills ? "Refreshing…" : "Installing…")
+                : action("welcome-skills", this.checks.skills ? "Refresh" : "Install", (cx) => this.installSkills(cx))),
           )))
         .child(v_flex().gap(10).child(heading("Shortcuts"))
           .child(card(
