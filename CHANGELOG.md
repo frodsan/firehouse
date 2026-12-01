@@ -24,7 +24,7 @@ Read ~/.config/herdr-app/AGENTS.md, then add this layout from its latest release
 
 ### Features
 
-- The welcome dialog has an Install button for the Claude skills, or Refresh when they are there. It copies them from your Firehouse release on GitHub.
+- The welcome dialog can install the Claude plugin, or refresh it, with one click.
 - The command palette has Welcome to Firehouse and What's new in Firehouse.
 - Archiving a chat no longer asks first. You can still open the chat from Archived.
 
