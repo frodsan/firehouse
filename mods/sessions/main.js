@@ -295,7 +295,7 @@ function prettyKey(combo) {
   return mods + ({ up: "↑", down: "↓", left: "←", right: "→", enter: "↵", escape: "Esc", "/": "/", ",": "," }[key] ?? key.toUpperCase());
 }
 const keyLabel = (action) => (keyOf(action) ? prettyKey(keyOf(action)) : null);
-// "Label (⌥⌘N)" with the key keys.json binds to action, or the label alone when none.
+// "Label (⇧⌘N)" with the key keys.json binds to action, or the label alone when none.
 const withKey = (text, action) => (keyLabel(action) ? `${text} (${keyLabel(action)})` : text);
 
 const WELCOME_TOOLS = [

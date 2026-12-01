@@ -6,18 +6,11 @@ Newest first. To update, paste an install prompt from the README into Claude Cod
 
 ### Breaking changes
 
-Firehouse keys now use `⌥⌘`, so they no longer replace Herdr's own keys.
+Three Firehouse keys move, so they no longer replace Herdr's own keys.
 
 | Action | Before | Now |
 |---|---|---|
-| New session | `⌘N` | `⌥⌘N` |
-| Focus mode | `⇧⌘F` | `⌥⌘F` |
-| Open the pull request on GitHub | `⇧⌘G` | `⌥⌘G` |
-| Files | `⌘E` | `⌥⌘E` |
-| Rails console | `⇧⌘T` | `⌥⌘T` |
-| Chats | `⇧⌘C` | `⌥⌘L` |
-| Reviews | `⇧⌘R` | `⌥⌘R` |
-| Firehouse settings | `⇧⌘,` | `⌥⌘,` |
+| New session | `⌘N` | `⇧⌘N` |
 | Claude on your Herdr config | `⌘,` | `⌥⌘K` |
 | Shortcuts | `⇧⌘/` | `⌥⌘/` |
 

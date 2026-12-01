@@ -57,18 +57,18 @@ Type is Herdr's UI font. Sidebar rows are 13px, meta lines 11px to 12px.
 
 | Key | Action |
 |---|---|
-| `⌥⌘N` | New session dialog. It takes a prompt and a folder. While the sidebar shows the chats list, it starts a new chat. |
+| `⇧⌘N` | New session dialog. It takes a prompt and a folder. While the sidebar shows the chats list, it starts a new chat. |
 | `⌘B` | Shows or hides the sidebar. |
 | `⌘↑`, `⌘↓` | Previous and next session in the order the sidebar shows. |
-| `⌥⌘F` | Focus mode. It shows starred sessions only and turns sounds off. |
-| `⌥⌘G` | Opens the pull request on GitHub. |
-| `⌥⌘E` | Files: Neovim in a pane on the right, in the session's worktree. |
+| `⇧⌘F` | Focus mode. It shows starred sessions only and turns sounds off. |
+| `⇧⌘G` | Opens the pull request on GitHub. |
+| `⌘E` | Files: Neovim in a pane on the right, in the session's worktree. |
 | `⌥⌘C` | Changes: lazygit in a pane on the right. |
-| `⌥⌘T` | A "Rails console" tab running `bin/rails console`. |
+| `⇧⌘T` | A "Rails console" tab running `bin/rails console`. |
 | `⌥⌘P` | Shows or hides the Pull request panel. |
-| `⌥⌘L` | Swaps the sessions list and the chats list. |
-| `⌥⌘R` | Swaps the sessions list and the reviews list. |
-| `⌥⌘,` | Firehouse settings. The gear in the header opens it too. |
+| `⇧⌘C` | Swaps the sessions list and the chats list. |
+| `⇧⌘R` | Swaps the sessions list and the reviews list. |
+| `⇧⌘,` | Firehouse settings. The gear in the header opens it too. |
 | `⌥⌘K` | Herdr config: a Claude session in the folder that holds this config. It shows as a row with a gear icon pinned at the top of the chats list, and never in the sessions list. |
 | `⌥⌘/` | Keyboard shortcuts dialog. |
 
@@ -118,7 +118,7 @@ root row
     reviews-view block: reviews {view: true}
 ```
 
-Themes `themes/firehouse-dark.json` for dark mode and `themes/firehouse-light.json` for light mode. The layout sets `"theme": { "light": "firehouse-light", "dark": "firehouse-dark" }`, so Herdr follows the system appearance or `appearance` in settings.json. The mods use theme color names only, so both themes recolor them. `keys.json` has only the Firehouse keys. They use `⌥⌘`, except `⌘↑` and `⌘↓`, so they never replace a Herdr default.
+Themes `themes/firehouse-dark.json` for dark mode and `themes/firehouse-light.json` for light mode. The layout sets `"theme": { "light": "firehouse-light", "dark": "firehouse-dark" }`, so Herdr follows the system appearance or `appearance` in settings.json. The mods use theme color names only, so both themes recolor them. `keys.json` has only the Firehouse keys. None of them replaces a Herdr default. New session uses `⇧⌘N`, and Herdr config and Shortcuts use `⌥⌘`, because Herdr binds their old keys.
 
 Mods:
 
@@ -157,9 +157,9 @@ Shared keys: `firehouse.settings` holds the settings, `commands.list` the custom
 
 - `herdr-app check` passes for `mods/sessions`, `mods/chats`, `mods/custom-commands` and `mods/shortcuts`, and `herdr-app status` shows no errors.
 - `layout.switch {name: "Firehouse"}` shows the sidebar, the tab bar and the status bar with the sizes above.
-- `⌥⌘N` with a prompt creates a worktree on a new branch with the settings prefix, and the space shows Claude working with a pulsing dot.
+- `⇧⌘N` with a prompt creates a worktree on a new branch with the settings prefix, and the space shows Claude working with a pulsing dot.
 - A session with an open pull request shows its number, review state and CI dot, and `⌥⌘P` opens the panel with its checks.
 - `herdr-app do chats.new` works while the chats list is hidden, and pressing `ctrl+d` twice in that chat closes its space within 2 seconds and moves the chat to Archived.
-- `⌥⌘R` shows the pull requests waiting for your review, and a click shows one in the main panel with only your files under Files.
-- `⌥⌘/` lists every key from `keys.json`, and `⌥⌘,` opens Firehouse settings.
+- `⇧⌘R` shows the pull requests waiting for your review, and a click shows one in the main panel with only your files under Files.
+- `⌥⌘/` lists every key from `keys.json`, and `⇧⌘,` opens Firehouse settings.
 - A custom command added in the editor shows in the command palette and opens a terminal on the right.

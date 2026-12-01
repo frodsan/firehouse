@@ -4,13 +4,13 @@ Firehouse is my Herdr setup for running many Claude Code agents at once and gett
 
 ## Start a task in one keystroke
 
-- **New session.** `⌥⌘N` takes a prompt and starts Claude in its own worktree and branch, so tasks never wait on each other.
+- **New session.** `⇧⌘N` takes a prompt and starts Claude in its own worktree and branch, so tasks never wait on each other.
 - **Spin-offs.** The `firehouse:spin-off` skill turns a side task into a new session while the first one keeps going.
 
 ## See what needs you
 
 - **Sidebar.** Sessions are grouped by repo and marked working, blocked or done.
-- **Focus mode.** `⌥⌘F` shows only the sessions you starred and mutes the rest.
+- **Focus mode.** `⇧⌘F` shows only the sessions you starred and mutes the rest.
 - **Snooze.** Put a session away for now, and it comes back when you said.
 
 ## Pull requests that finish themselves
@@ -24,10 +24,10 @@ The Pull request panel (`⌥⌘P`) shows the session's checks and reviews, and h
 ## Everything else
 
 - **Tools beside Claude.** Files in Neovim, Changes in lazygit and a Rails console open in the session's worktree.
-- **Chats.** `⌥⌘L` holds questions that belong to no repo, and each chat names itself.
-- **Reviews.** `⌥⌘R` lists the pull requests that ask for your review, with diffs, threads and Review changes inside Herdr.
+- **Chats.** `⇧⌘C` holds questions that belong to no repo, and each chat names itself.
+- **Reviews.** `⇧⌘R` lists the pull requests that ask for your review, with diffs, threads and Review changes inside Herdr.
 - **Custom commands.** Your own shell commands go in the command palette and stay on your machine.
-- **Settings.** `⌥⌘,` sets the branch prefix, settling, focus mode, snooze time, reviews and the model for text generation.
+- **Settings.** `⇧⌘,` sets the branch prefix, settling, focus mode, snooze time, reviews and the model for text generation.
 - **Change it with Claude.** `⌥⌘K` opens Claude in this repo to change the setup itself. It sits at the top of the chats list as Herdr config.
 - **Shortcuts.** `⌥⌘/` shows every shortcut.
 
