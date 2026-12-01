@@ -2436,7 +2436,7 @@ export default class Sessions extends View {
             ...WELCOME_TOOLS.map(([name, , what, install]) => check(this.checks[name], name, this.checks[name] === false ? `${what} Install: ${install}` : what)),
             check(this.checks.skills, "Firehouse skills",
               this.skillsJob && this.skillsJob !== "working" && this.skillsJob !== "done" ? this.skillsJob
-                : "Fix your pull requests and spin off side tasks into new sessions.",
+                : "Fix your pull requests automatically and spin off side tasks into new sessions.",
               this.checks.skills == null || this.skillsLinked ? null
                 : this.skillsJob === "working" ? div().flex_none().px(10).py(4).text_size(12).text_color(t.dim).child(this.checks.skills ? "Refreshing…" : "Installing…")
                 : action("welcome-skills", this.checks.skills ? "Refresh" : "Install", (cx) => this.installSkills(cx))),
