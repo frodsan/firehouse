@@ -11,7 +11,8 @@ const PR_FRESH_MS = 5000;
 const CHATS_DIR = () => `${appHome()}/data/chats`;
 const CHATS_CWD = () => `${CHATS_DIR()}/workspace`;
 const isChatSpace = (s) => s.folder === CHATS_CWD() || Object.values(map("chats.space")).includes(s.id);
-const isSideSpace = (s) => isChatSpace(s);
+// Chats and older Firehouse spaces run in folders under data/. They are not repos, so session lists skip them.
+const isSideSpace = (s) => isChatSpace(s) || String(s.folder ?? "").startsWith(`${appHome()}/data/`);
 const reviewsWaiting = () => {
   const settled = map("reviews.settled");
   const snoozed = map("reviews.snoozed");
