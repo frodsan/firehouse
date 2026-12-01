@@ -64,7 +64,8 @@ async function fetchStatus(cwd) {
     const data = JSON.parse(await gh(["api", "graphql", "-f", `query=${THREADS}`, "-f", `owner=${owner}`, "-f", `name=${name}`, "-F", `number=${number}`], cwd)).data;
     comments = data.repository.pullRequest.reviewThreads.nodes.flatMap((thread) => {
       const first = thread.comments.nodes[0];
-      if (thread.isResolved || !first) return [];
+      // Threads you started are your own notes: nobody asks you to act on them.
+      if (thread.isResolved || !first || first.author?.login === data.viewer.login) return [];
       return [{ id: first.id, threadId: thread.id, author: first.author?.login ?? "ghost", member: MEMBER.includes(first.authorAssociation) && first.author?.login !== data.viewer.login, path: thread.path, line: thread.line, body: first.body, url: first.url, createdAt: first.createdAt, replies: Math.max(thread.comments.totalCount - 1, 0) }];
     }).sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
   } catch {}
@@ -271,7 +272,7 @@ export class PullRequestPanel {
         .when(open && s.isDraft, (el) => el.child(this.button("pr-ready", this.busy === "Ready for review" ? "Marking ready…" : "Ready for review", (_e, cx) => this.act("Ready for review", (path) => gh(["pr", "ready", s.url], path), cx), t, true, busy)))
         .when(state === "closed", (el) => el.child(this.button("pr-reopen", this.busy === "Reopen" ? "Reopening…" : "Reopen", (_e, cx) => this.act("Reopen", (path) => gh(["pr", "reopen", s.url], path), cx), t, true, busy)))
         .when(open, (el) => el.child(this.button("pr-update", "Update branch", () => this.send(PROMPTS.updateBase(s)), t, s.mergeable === "CONFLICTING")))
-        .child(this.button("pr-github", h_flex().gap(5).items_center().child("Open on GitHub").child(svg(ICON("external-link")).size(11)), () => exec("open", [s.url]), t)))
+        .child(this.button("pr-github", h_flex().gap(5).items_center().child("GitHub").child(svg(ICON("external-link")).size(11)), () => exec("open", [s.url]), t).tooltip("Open on GitHub")))
       .when(open, (el) => {
         const autoFix = Boolean(shared("pr.autoFix")?.[c.s.id]);
         const autoMerge = s.autoMerge || Boolean(shared("pr.mergeWhenReady")?.[c.s.id]);
