@@ -8,6 +8,7 @@ const REFRESH_MS = 60000;
 const MEMBER = ["OWNER", "MEMBER", "COLLABORATOR"];
 const COMMENT_PREVIEW = 400;
 const SUGGESTION_PREVIEW = 4;
+const EMOJI = { THUMBS_UP: "👍", THUMBS_DOWN: "👎", LAUGH: "😄", HOORAY: "🎉", CONFUSED: "😕", HEART: "❤️", ROCKET: "🚀", EYES: "👀" };
 
 // The parts of a comment: Markdown text and GitHub suggestion blocks. long: it has more than the folded card shows.
 function commentParts(body) {
@@ -45,7 +46,7 @@ const THREADS = `query($owner: String!, $name: String!, $number: Int!) {
   viewer { login }
   repository(owner: $owner, name: $name) { pullRequest(number: $number) { reviewThreads(first: 100) { nodes {
     id isResolved path line
-    comments(first: 1) { totalCount nodes { id body url authorAssociation createdAt author { login } } }
+    comments(first: 1) { totalCount nodes { id body url authorAssociation createdAt author { login } reactionGroups { content viewerHasReacted reactors { totalCount } } } }
   } } } }
 }`;
 
@@ -99,7 +100,7 @@ async function fetchStatus(cwd) {
       const first = thread.comments.nodes[0];
       // Threads you started are your own notes: nobody asks you to act on them.
       if (thread.isResolved || !first || first.author?.login === data.viewer.login) return [];
-      return [{ id: first.id, threadId: thread.id, author: first.author?.login ?? "ghost", member: MEMBER.includes(first.authorAssociation) && first.author?.login !== data.viewer.login, path: thread.path, line: thread.line, body: first.body, url: first.url, createdAt: first.createdAt, replies: Math.max(thread.comments.totalCount - 1, 0) }];
+      return [{ id: first.id, threadId: thread.id, author: first.author?.login ?? "ghost", member: MEMBER.includes(first.authorAssociation) && first.author?.login !== data.viewer.login, path: thread.path, line: thread.line, body: first.body, url: first.url, createdAt: first.createdAt, replies: Math.max(thread.comments.totalCount - 1, 0), reactions: (first.reactionGroups ?? []).map((g) => ({ content: g.content, count: g.reactors?.totalCount ?? 0, mine: Boolean(g.viewerHasReacted) })) }];
     }).sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
   } catch {}
   return { ...view, autoMerge: Boolean(view.autoMergeRequest), checks: toChecks(view.statusCheckRollup), comments, fetchedAt: Date.now() };
@@ -125,6 +126,8 @@ export class PullRequestPanel {
     this.error = {};
     this.showPassed = false;
     this.expanded = new Set();
+    this.reactions = new Map();
+    this.picker = null;
     this.busy = null;
     this.lastSpace = null;
     cx.timer.every(1000, (cx) => this.tick(cx));
@@ -248,6 +251,43 @@ export class PullRequestPanel {
     return out.length ? out : [div().text_size(12).text_color(t.dim).child("(empty)")];
   }
 
+  // The reactions on a comment as pills that toggle yours, and ☺ with the 8 GitHub reactions.
+  reactionsRow(t, k, fetchedAt = 0) {
+    const local = this.reactions.get(k.id);
+    const list = local && local.at > fetchedAt ? local.list : k.reactions ?? [];
+    const picking = this.picker === k.id;
+    const pill = (g) => h_flex().id(`react-${k.id}-${g.content}`).h(20).items_center().px(7).rounded(10).text_size(12).cursor_pointer().border_1()
+      .border_color(g.mine ? t.accent : t.border).bg(g.mine ? t.raised : t.background).text_color(t.muted).hover((st) => st.bg(t.hover))
+      .on_click((_e, cx) => { cx.stop_propagation(); this.react(k, list, g.content, cx); })
+      .child(`${EMOJI[g.content] ?? g.content} ${g.count}`);
+    return v_flex().gap(4).pt(2)
+      .child(h_flex().gap(4).items_center().flex_wrap()
+        .children(list.filter((g) => g.count > 0).map(pill))
+        .child(h_flex().id(`react-${k.id}-open`).h(20).items_center().px(7).rounded(10).text_size(12).cursor_pointer().text_color(t.dim).border_1().border_color(picking ? t.accent : t.border).hover((st) => st.bg(t.hover))
+          .tooltip("Add a reaction").on_click((_e, cx) => { cx.stop_propagation(); this.picker = picking ? null : k.id; cx.notify(); }).child("☺")))
+      .when(picking, (el) => el.child(h_flex().gap(2).p(4).flex_wrap().rounded(10).border_1().border_color(t.border).bg(t.popover)
+        .children(Object.entries(EMOJI).map(([content, emoji]) => {
+          const mine = list.some((g) => g.content === content && g.mine);
+          return div().id(`pick-${k.id}-${content}`).px(6).py(2).rounded(6).text_size(15).cursor_pointer().when(mine, (el) => el.bg(t.raised)).hover((st) => st.bg(t.hover))
+            .on_click((_e, cx) => { cx.stop_propagation(); this.picker = null; this.react(k, list, content, cx); }).child(emoji);
+        }))));
+  }
+
+  // Adds or removes your reaction. The pills change at once, and GitHub gets the change in the background.
+  react(k, list, content, cx) {
+    const had = list.find((g) => g.content === content);
+    const mine = Boolean(had?.mine);
+    const next = had ? list.map((g) => (g.content === content ? { ...g, mine: !mine, count: g.count + (mine ? -1 : 1) } : g)) : [...list, { content, count: 1, mine: true }];
+    this.reactions.set(k.id, { list: next, at: Date.now() });
+    cx.notify();
+    const field = mine ? "removeReaction" : "addReaction";
+    cx.spawn(async (cx) => {
+      const r = await exec("gh", ["api", "graphql", "-f", `query=mutation($s: ID!, $c: ReactionContent!) { ${field}(input: { subjectId: $s, content: $c }) { reaction { content } } }`, "-f", `s=${k.id}`, "-f", `c=${content}`]).catch(() => null);
+      if (r?.code !== 0) { this.reactions.delete(k.id); notify({ title: "Could not change the reaction", body: ((r?.stderr || r?.stdout) ?? "").trim(), level: "error" }); }
+      cx.notify();
+    });
+  }
+
   small(id, label, onClick, t) {
     return div().id(id).px(6).py(2).rounded(5).text_size(11.5).text_color(t.accent).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
       .on_click((_e, cx) => { cx.stop_propagation(); onClick(cx); }).child(label);
@@ -308,6 +348,7 @@ export class PullRequestPanel {
       .when(commentParts(k.body).long, (el) => el.child(div().id(`more-${i}`).text_size(11.5).text_color(t.accent).cursor_pointer().hover((st) => st.text_color(t.foreground))
         .on_click((_e, cx) => { if (this.expanded.has(k.id)) this.expanded.delete(k.id); else this.expanded.add(k.id); cx.notify(); })
         .child(this.expanded.has(k.id) ? "Show less" : "Show more")))
+      .child(this.reactionsRow(t, k, s.fetchedAt))
       .child(h_flex().gap(2).pt(2)
         .child(this.small(`ask-${i}`, "Ask Claude", () => this.send(PROMPTS.opinion(s, [k])), t))
         .child(this.small(`address-${i}`, "Fix with Claude", () => this.send(PROMPTS.address(s, [k])), t))

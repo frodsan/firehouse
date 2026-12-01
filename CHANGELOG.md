@@ -24,7 +24,7 @@ Read ~/.config/herdr-app/AGENTS.md, then add this layout from its latest release
 
 ### Enhancements
 
-- Review comments in the pull request panel show as formatted Markdown.
+- Review comments in the pull request panel show as formatted Markdown, with compact suggestions and reactions you can add.
 - The pull request panel has Reopen and GitHub buttons, and its automatic actions are On and Off switches, as in the right-click menu.
 - The pull request panel has Re-run all for failed checks.
 - Right-click a session to mark its draft pull request ready for review, or to reopen a closed one.
