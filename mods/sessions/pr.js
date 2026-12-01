@@ -414,7 +414,7 @@ export class PullRequestPanel {
       .child(h_flex().gap(2).pt(2)
         .child(this.small(`address-${i}`, "Send to Claude", () => this.send(PROMPTS.address(s, [k])), t))
         .child(this.small(`reply-${i}`, "Reply", (cx) => this.startReply(k, cx), t))
-        .child(this.small(`resolve-${i}`, "Mark resolved", (cx) => this.act("Mark resolved", () => gh(["api", "graphql", "-f", "query=mutation($id: ID!) { resolveReviewThread(input: { threadId: $id }) { clientMutationId } }", "-f", `id=${k.threadId}`], home()), cx), t))
+        .child(this.small(`resolve-${i}`, "Resolve", (cx) => this.act("Resolve", () => gh(["api", "graphql", "-f", "query=mutation($id: ID!) { resolveReviewThread(input: { threadId: $id }) { clientMutationId } }", "-f", `id=${k.threadId}`], home()), cx), t))
         .child(div().flex_1())
         .child(h_flex().id(`open-${i}`).px(6).py(2).gap(4).items_center().rounded(5).text_size(11.5).text_color(t.accent).cursor_pointer().hover((st) => st.bg(t.hover).text_color(t.foreground))
           .tooltip("Open the thread on GitHub")
