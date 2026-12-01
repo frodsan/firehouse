@@ -2575,11 +2575,13 @@ export default class Sessions extends View {
       .when(starred, (el) => el.child(line()))
       .when(starred, (el) => el.child(item("snooze", isSnoozed ? `Snoozed ${snoozeWord(id)} ${snoozeLabel(id)}…` : "Snooze…", () => openOverlay({ mod: "sessions", kind: "popup", width: 280, height: 300, props: { menu: { id, snoozeOnly: true, prOpen: open } } }), ICON("clock"))))
       .when(starred, (el) => el.child(item("pin", pinned(id) ? "Unpin" : "Pin", () => setPinned(id, !pinned(id)), `mods/workspace-chrome/${pinned(id) ? "pin-off" : "pin"}.svg`)))
-      .when(Boolean(updateFrom), (el) => el.child(line()).child(item("update-base", "Update branch", () => {
+      .when(Boolean(url) || Boolean(updateFrom), (el) => el.child(line()))
+      .when(Boolean(url), (el) => el.child(item("github", "Open pull request on GitHub", () => exec("open", [url]), ICON("external-link"))))
+      .when(Boolean(updateFrom), (el) => el.child(item("update-base", "Update branch", () => {
         const space = spaces().find((s) => s.id === id);
         if (space) this.sendToClaude(space, updateBranchCommand(updateFrom));
       }, "mods/workspace-chrome/branch.svg")))
-      .when(open && Boolean(p.menu.entry?.pr?.isDraft), (el) => el.when(!updateFrom, (el) => el.child(line())).child(item("ready", "Ready for review", () => request({ kind: "ready", entry: p.menu.entry }), ICON("pr-open"))))
+      .when(open && Boolean(p.menu.entry?.pr?.isDraft), (el) => el.child(item("ready", "Ready for review", () => request({ kind: "ready", entry: p.menu.entry }), ICON("pr-open"))))
       .when(Boolean(url), (el) => el.child(line()).child(label("Automatically")))
       .when(open, (el) => el.child(toggle("autofix", "Fix", Boolean(map("pr.autoFix")[id]), () => setAutoFix(id, !map("pr.autoFix")[id]), ICON("wrench"))))
       .when(open && (!p.menu.entry?.pr?.stacked || autoMerge), (el) => el.child(toggle("auto-merge", "Merge", autoMerge, () => request({ kind: "automerge", entry: p.menu.entry, on: !autoMerge }), ICON("git-merge-queue"))))
@@ -2589,13 +2591,11 @@ export default class Sessions extends View {
         else all[id] = true;
         setShared("sessions.noAutoSettle", all);
       }, ICON("check-check"))))
-      .child(line())
-      .child(item("remove", "Remove", () => confirmRemove("Remove session?", `Herdr closes “${spaces().find((sp) => sp.id === id)?.name ?? "this session"}” and its terminals. The worktree, the branch and the Claude conversation stay.`, "space.close", { id, confirmed: true }), "mods/workspace-chrome/x.svg"))
-      .child(line())
-      .when(Boolean(url), (el) => el.child(item("github", "Open pull request on GitHub", () => exec("open", [url]), ICON("external-link"))))
-      .child(item("rename", "Rename", () => run("space.rename", { id }), "mods/workspace-chrome/square-pen.svg"))
       .when(sections.length > 0 || Boolean(membership[id]), (el) => el.child(line()))
       .when(sections.length > 0, (el) => el.child(label("Move to section")).children(sections.filter((s) => membership[id] !== s.id).map((s) => item(`move-${s.id}`, s.name, () => moveTo(id, s.id), "mods/workspace-chrome/layers.svg"))))
-      .when(Boolean(membership[id]), (el) => el.child(item("unsection", "Remove from section", () => moveTo(id, null), "mods/workspace-chrome/minus.svg")));
+      .when(Boolean(membership[id]), (el) => el.child(item("unsection", "Remove from section", () => moveTo(id, null), "mods/workspace-chrome/minus.svg")))
+      .child(line())
+      .child(item("rename", "Rename", () => run("space.rename", { id }), "mods/workspace-chrome/square-pen.svg"))
+      .child(item("remove", "Remove", () => confirmRemove("Remove session?", `Herdr closes “${spaces().find((sp) => sp.id === id)?.name ?? "this session"}” and its terminals. The worktree, the branch and the Claude conversation stay.`, "space.close", { id, confirmed: true }), "mods/workspace-chrome/x.svg"));
   }
 }
