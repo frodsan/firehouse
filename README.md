@@ -44,13 +44,3 @@ Claude follows the steps in [RECIPE.md](RECIPE.md#add-firehouse). It copies the 
 ## Update
 
 Paste the same prompt again. Claude sees the version you have, tells you what changed, and replaces the Firehouse files. It keeps your settings and your own keys. Your version is at the bottom of Firehouse settings, and [CHANGELOG.md](CHANGELOG.md) lists what each version changed.
-
-## Clone it instead
-
-To change Firehouse, clone the repo and run its development install script. It links the layout, themes, keys and skills to the clone, and copies the mods:
-
-```
-git clone https://github.com/frodsan/firehouse.git && cd firehouse && dev/install.sh
-```
-
-After a `git pull`, run `dev/install.sh --sync` to copy the new mods.
