@@ -1,5 +1,5 @@
 import { div, svg } from "gpui-kit";
-import { v_flex, h_flex } from "gpui-base";
+import { v_flex, h_flex, TextView } from "gpui-base";
 import { spaces, panes, exec, hc, run, theme, shared, setShared, notify, home, window } from "herdr";
 
 export const updateBranchCommand = (base) => `/firehouse:update-branch ${base}`;
@@ -7,6 +7,20 @@ const ICON = (name) => `mods/sessions/assets/${name}.svg`;
 const REFRESH_MS = 60000;
 const MEMBER = ["OWNER", "MEMBER", "COLLABORATOR"];
 const COMMENT_PREVIEW = 400;
+
+// A comment body as plain Markdown: no HTML comments, images or tags. The same as plainBody in the reviews mod.
+function plainBody(body) {
+  return (body ?? "")
+    .replace(/<!-{2,3} start of ([\w-]+) -->[\s\S]*?<!-{2,3} end of \1 -->/g, "")
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
+    .replace(/<img[^>]*>/gi, "")
+    .replace(/<a\s[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi, (_m, href, text) => `[${text.replace(/<[^>]+>/g, "").trim() || href}](${href})`)
+    .replace(/<br\s*\/?>/gi, ", ")
+    .replace(/<\/?[a-z][^>]*>/gi, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
 
 const THREADS = `query($owner: String!, $name: String!, $number: Int!) {
   viewer { login }
@@ -245,8 +259,8 @@ export class PullRequestPanel {
         .when(Boolean(k.path), (el) => el.child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(`${k.path.split("/").pop()}${k.line ? `:${k.line}` : ""}`)))
         .when(!k.path, (el) => el.child(div().flex_1()))
         .child(div().flex_none().text_color(t.dim).child(`${ago(k.createdAt)}${k.replies ? ` · ${k.replies} ${k.replies === 1 ? "reply" : "replies"}` : ""}`)))
-      .child(div().text_size(12).text_color(t.muted).child(k.body.length > COMMENT_PREVIEW && !this.expanded.has(k.id) ? `${k.body.slice(0, COMMENT_PREVIEW).trimEnd()}…` : k.body))
-      .when(k.body.length > COMMENT_PREVIEW, (el) => el.child(div().id(`more-${i}`).text_size(11.5).text_color(t.accent).cursor_pointer().hover((st) => st.text_color(t.foreground))
+      .child(div().text_size(12).text_color(t.muted).child(TextView.markdown(`comment-text-${k.id}-${this.expanded.has(k.id) ? "all" : "short"}`, (plainBody(k.body).length > COMMENT_PREVIEW && !this.expanded.has(k.id) ? `${plainBody(k.body).slice(0, COMMENT_PREVIEW).trimEnd()}…` : plainBody(k.body)) || "_(empty)_").selectable(true)))
+      .when(plainBody(k.body).length > COMMENT_PREVIEW, (el) => el.child(div().id(`more-${i}`).text_size(11.5).text_color(t.accent).cursor_pointer().hover((st) => st.text_color(t.foreground))
         .on_click((_e, cx) => { if (this.expanded.has(k.id)) this.expanded.delete(k.id); else this.expanded.add(k.id); cx.notify(); })
         .child(this.expanded.has(k.id) ? "Show less" : "Show more")))
       .child(h_flex().gap(2).pt(2)
