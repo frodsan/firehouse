@@ -465,6 +465,17 @@ function autoFixBusy(id) {
 
 const mergeWaiting = (id) => map("pr.mergeWhenReady")[id] ?? null;
 
+// Reopens the session's closed pull request, from the right-click menu.
+async function reopenNow(entry) {
+  const url = entry.pr?.url;
+  if (!url) return;
+  const r = await exec("gh", ["pr", "reopen", url], { cwd: entry.cwd, on: entry.machine ?? undefined });
+  if (r.code !== 0) throw new Error(((r.stderr || r.stdout) ?? "").trim() || "gh pr reopen failed");
+  const prs = { ...map("sessions.prs") };
+  for (const [key, value] of Object.entries(prs)) if (value?.pr?.url === url) prs[key] = { ...value, pr: { ...value.pr, state: "OPEN" } };
+  setShared("sessions.prs", prs);
+}
+
 // Marks the session's draft pull request ready for review, from the right-click menu.
 async function markReadyNow(entry) {
   const url = entry.pr?.url;
@@ -1132,9 +1143,10 @@ export default class Sessions extends View {
           if (job.kind === "settle") await settleSession(job.entry);
           if (job.kind === "automerge") await setAutoMerge(job.entry, job.on);
           if (job.kind === "ready") await markReadyNow(job.entry);
+          if (job.kind === "reopen") await reopenNow(job.entry);
 
         } catch (e) {
-          notify({ title: { automerge: "Could not change auto-merge", ready: "Could not mark ready for review" }[job.kind] ?? "Could not settle", body: e.message, level: "error" });
+          notify({ title: { automerge: "Could not change auto-merge", ready: "Could not mark ready for review", reopen: "Could not reopen the pull request" }[job.kind] ?? "Could not settle", body: e.message, level: "error" });
         }
         cx.notify();
       });
@@ -2576,12 +2588,13 @@ export default class Sessions extends View {
       .when(starred, (el) => el.child(item("snooze", isSnoozed ? `Snoozed ${snoozeWord(id)} ${snoozeLabel(id)}…` : "Snooze…", () => openOverlay({ mod: "sessions", kind: "popup", width: 280, height: 300, props: { menu: { id, snoozeOnly: true, prOpen: open } } }), ICON("clock"))))
       .when(starred, (el) => el.child(item("pin", pinned(id) ? "Unpin" : "Pin", () => setPinned(id, !pinned(id)), `mods/workspace-chrome/${pinned(id) ? "pin-off" : "pin"}.svg`)))
       .when(Boolean(url) || Boolean(updateFrom), (el) => el.child(line()))
-      .when(Boolean(url), (el) => el.child(item("github", "Open pull request on GitHub", () => exec("open", [url]), ICON("external-link"))))
+      .when(Boolean(url), (el) => el.child(item("github", "Open on GitHub", () => exec("open", [url]), ICON("external-link"))))
       .when(Boolean(updateFrom), (el) => el.child(item("update-base", "Update branch", () => {
         const space = spaces().find((s) => s.id === id);
         if (space) this.sendToClaude(space, updateBranchCommand(updateFrom));
       }, "mods/workspace-chrome/branch.svg")))
       .when(open && Boolean(p.menu.entry?.pr?.isDraft), (el) => el.child(item("ready", "Ready for review", () => request({ kind: "ready", entry: p.menu.entry }), ICON("pr-open"))))
+      .when(p.menu.entry?.pr?.state === "CLOSED", (el) => el.child(item("reopen", "Reopen pull request", () => request({ kind: "reopen", entry: p.menu.entry }), ICON("pr-open"))))
       .when(Boolean(url), (el) => el.child(line()).child(label("Automatically")))
       .when(open, (el) => el.child(toggle("autofix", "Fix", Boolean(map("pr.autoFix")[id]), () => setAutoFix(id, !map("pr.autoFix")[id]), ICON("wrench"))))
       .when(open && (!p.menu.entry?.pr?.stacked || autoMerge), (el) => el.child(toggle("auto-merge", "Merge", autoMerge, () => request({ kind: "automerge", entry: p.menu.entry, on: !autoMerge }), ICON("git-merge-queue"))))
