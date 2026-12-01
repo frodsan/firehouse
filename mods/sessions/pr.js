@@ -1,12 +1,31 @@
 import { div, svg } from "gpui-kit";
 import { v_flex, h_flex, TextView } from "gpui-base";
-import { spaces, panes, exec, hc, run, theme, shared, setShared, notify, home, window } from "herdr";
+import { spaces, panes, exec, hc, run, theme, shared, setShared, notify, home, window, settings } from "herdr";
 
 export const updateBranchCommand = (base) => `/firehouse:update-branch ${base}`;
 const ICON = (name) => `mods/sessions/assets/${name}.svg`;
 const REFRESH_MS = 60000;
 const MEMBER = ["OWNER", "MEMBER", "COLLABORATOR"];
 const COMMENT_PREVIEW = 400;
+const SUGGESTION_PREVIEW = 4;
+
+// The parts of a comment: Markdown text and GitHub suggestion blocks. long: it has more than the folded card shows.
+function commentParts(body) {
+  const text = plainBody(body);
+  const parts = [];
+  let at = 0;
+  for (const m of text.matchAll(/```suggestion[^\n]*\n([\s\S]*?)```/g)) {
+    const before = text.slice(at, m.index).trim();
+    if (before) parts.push({ kind: "text", text: before });
+    parts.push({ kind: "suggestion", code: m[1] });
+    at = m.index + m[0].length;
+  }
+  const rest = text.slice(at).trim();
+  if (rest) parts.push({ kind: "text", text: rest });
+  const chars = parts.filter((p) => p.kind === "text").reduce((n, p) => n + p.text.length, 0);
+  const long = chars > COMMENT_PREVIEW || parts.some((p) => p.kind === "suggestion" && p.code.replace(/\n$/, "").split("\n").length > SUGGESTION_PREVIEW);
+  return { parts, long };
+}
 
 // A comment body as plain Markdown: no HTML comments, images or tags. The same as plainBody in the reviews mod.
 function plainBody(body) {
@@ -203,6 +222,32 @@ export class PullRequestPanel {
       .child(label);
   }
 
+  // A comment as Markdown, with each suggestion block as a small "Suggested change" box.
+  // Folded, the text stops at COMMENT_PREVIEW characters and a suggestion at SUGGESTION_PREVIEW lines.
+  commentBody(k, t) {
+    const open = this.expanded.has(k.id);
+    const mono = settings().font_family;
+    let left = COMMENT_PREVIEW;
+    const out = [];
+    commentParts(k.body).parts.forEach((part, n) => {
+      if (!open && left <= 0) return;
+      if (part.kind === "text") {
+        const text = !open && part.text.length > left ? `${part.text.slice(0, left).trimEnd()}…` : part.text;
+        left -= part.text.length;
+        out.push(div().text_size(12).text_color(t.muted).child(TextView.markdown(`comment-text-${k.id}-${n}-${open ? "all" : "short"}`, text).selectable(true)));
+        return;
+      }
+      const lines = part.code.replace(/\n$/, "").split("\n");
+      const shown = open ? lines : lines.slice(0, SUGGESTION_PREVIEW);
+      out.push(v_flex().rounded(6).border_1().border_color(t.border).overflow_hidden()
+        .child(div().px(8).py(3).text_size(11).text_color(t.dim).bg(t.raised).child("Suggested change"))
+        .child(v_flex().px(8).py(4).text_size(11).font_family(mono).text_color(t.foreground)
+          .children(shown.map((line) => div().truncate().child(line || " ")))
+          .when(shown.length < lines.length, (el) => el.child(div().text_color(t.dim).child(`… ${lines.length - shown.length} more`)))));
+    });
+    return out.length ? out : [div().text_size(12).text_color(t.dim).child("(empty)")];
+  }
+
   small(id, label, onClick, t) {
     return div().id(id).px(6).py(2).rounded(5).text_size(11.5).text_color(t.accent).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
       .on_click((_e, cx) => { cx.stop_propagation(); onClick(cx); }).child(label);
@@ -259,8 +304,8 @@ export class PullRequestPanel {
         .when(Boolean(k.path), (el) => el.child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(`${k.path.split("/").pop()}${k.line ? `:${k.line}` : ""}`)))
         .when(!k.path, (el) => el.child(div().flex_1()))
         .child(div().flex_none().text_color(t.dim).child(`${ago(k.createdAt)}${k.replies ? ` · ${k.replies} ${k.replies === 1 ? "reply" : "replies"}` : ""}`)))
-      .child(div().text_size(12).text_color(t.muted).child(TextView.markdown(`comment-text-${k.id}-${this.expanded.has(k.id) ? "all" : "short"}`, (plainBody(k.body).length > COMMENT_PREVIEW && !this.expanded.has(k.id) ? `${plainBody(k.body).slice(0, COMMENT_PREVIEW).trimEnd()}…` : plainBody(k.body)) || "_(empty)_").selectable(true)))
-      .when(plainBody(k.body).length > COMMENT_PREVIEW, (el) => el.child(div().id(`more-${i}`).text_size(11.5).text_color(t.accent).cursor_pointer().hover((st) => st.text_color(t.foreground))
+      .children(this.commentBody(k, t))
+      .when(commentParts(k.body).long, (el) => el.child(div().id(`more-${i}`).text_size(11.5).text_color(t.accent).cursor_pointer().hover((st) => st.text_color(t.foreground))
         .on_click((_e, cx) => { if (this.expanded.has(k.id)) this.expanded.delete(k.id); else this.expanded.add(k.id); cx.notify(); })
         .child(this.expanded.has(k.id) ? "Show less" : "Show more")))
       .child(h_flex().gap(2).pt(2)
