@@ -24,6 +24,7 @@ Read ~/.config/herdr-app/AGENTS.md, then add this layout from its latest release
 
 ### Features
 
+- The command palette has Welcome to Firehouse and What's new in Firehouse.
 - Archiving a chat no longer asks first. You can still open the chat from Archived.
 
 ### Bug fixes
