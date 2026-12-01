@@ -465,6 +465,17 @@ function autoFixBusy(id) {
 
 const mergeWaiting = (id) => map("pr.mergeWhenReady")[id] ?? null;
 
+// Marks the session's draft pull request ready for review, from the right-click menu.
+async function markReadyNow(entry) {
+  const url = entry.pr?.url;
+  if (!url) return;
+  const r = await exec("gh", ["pr", "ready", url], { cwd: entry.cwd, on: entry.machine ?? undefined });
+  if (r.code !== 0) throw new Error(((r.stderr || r.stdout) ?? "").trim() || "gh pr ready failed");
+  const prs = { ...map("sessions.prs") };
+  for (const [key, value] of Object.entries(prs)) if (value?.pr?.url === url) prs[key] = { ...value, pr: { ...value.pr, isDraft: false } };
+  setShared("sessions.prs", prs);
+}
+
 async function setAutoMerge(entry, on) {
   const url = entry.pr?.url;
   if (!url) return;
@@ -1120,9 +1131,10 @@ export default class Sessions extends View {
         try {
           if (job.kind === "settle") await settleSession(job.entry);
           if (job.kind === "automerge") await setAutoMerge(job.entry, job.on);
+          if (job.kind === "ready") await markReadyNow(job.entry);
 
         } catch (e) {
-          notify({ title: job.kind === "automerge" ? "Could not change auto-merge" : "Could not settle", body: e.message, level: "error" });
+          notify({ title: { automerge: "Could not change auto-merge", ready: "Could not mark ready for review" }[job.kind] ?? "Could not settle", body: e.message, level: "error" });
         }
         cx.notify();
       });
@@ -2567,6 +2579,7 @@ export default class Sessions extends View {
         const space = spaces().find((s) => s.id === id);
         if (space) this.sendToClaude(space, updateBranchCommand(updateFrom));
       }, "mods/workspace-chrome/branch.svg")))
+      .when(open && Boolean(p.menu.entry?.pr?.isDraft), (el) => el.when(!updateFrom, (el) => el.child(line())).child(item("ready", "Ready for review", () => request({ kind: "ready", entry: p.menu.entry }), ICON("pr-open"))))
       .when(Boolean(url), (el) => el.child(line()).child(label("Automatically")))
       .when(open, (el) => el.child(toggle("autofix", "Fix", Boolean(map("pr.autoFix")[id]), () => setAutoFix(id, !map("pr.autoFix")[id]), ICON("wrench"))))
       .when(open && (!p.menu.entry?.pr?.stacked || autoMerge), (el) => el.child(toggle("auto-merge", "Merge", autoMerge, () => request({ kind: "automerge", entry: p.menu.entry, on: !autoMerge }), ICON("git-merge-queue"))))

@@ -24,6 +24,8 @@ Read ~/.config/herdr-app/AGENTS.md, then add this layout from its latest release
 
 ### Enhancements
 
+- The pull request panel has Re-run all for failed checks.
+- Right-click a session with a draft pull request to mark it ready for review.
 - In a review, All and Unresolved comments open every file that is not marked Viewed, so you no longer open them one by one.
 - Firehouse settings shows when a new release is out.
 - The welcome dialog can install the Firehouse skills, or refresh them, with one click.

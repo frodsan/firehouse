@@ -226,6 +226,8 @@ export class PullRequestPanel {
     const stateColor = { open: t.done, draft: t.dim, merged: t.ansi5, closed: t.ansi1 }[state];
     const review = !open || s.isDraft ? null : s.reviewDecision === "APPROVED" ? ["Approved", t.done] : s.reviewDecision === "CHANGES_REQUESTED" ? ["Changes requested", t.ansi1] : ["Review required", t.dim];
     const failing = s.checks.filter((k) => k.state === "failed");
+    // Each GitHub Actions run with a failed check, once, so Re-run all reruns every failed job.
+    const failedRuns = [...new Set(failing.map((k) => runIds(k)?.[1]).filter(Boolean))];
     const running = s.checks.filter((k) => k.state === "running");
     const passed = s.checks.filter((k) => k.state === "passed" || k.state === "skipped");
     const checksOpen = localStorage.getItem("checks.open") === "1";
@@ -286,7 +288,8 @@ export class PullRequestPanel {
           }, t, false, busy));
         })))
       .child(this.heading(`Checks${s.checks.length ? ` · ${failing.length ? `${failing.length} failing` : running.length ? `${running.length} running` : "all passed"}` : ""}`, t,
-        failing.length > 1 ? h_flex().gap(2).child(this.small("checks-why", "Why?", () => this.send(PROMPTS.investigate(s, failing)), t)).child(this.small("checks-fix", "Fix all", () => this.send(PROMPTS.fix(s, failing)), t)) : null,
+        failing.length > 1 ? h_flex().gap(2).child(this.small("checks-why", "Why?", () => this.send(PROMPTS.investigate(s, failing)), t)).child(this.small("checks-fix", "Fix all", () => this.send(PROMPTS.fix(s, failing)), t))
+          .when(failedRuns.length > 0, (el) => el.child(this.small("checks-rerun", "Re-run all", (cx) => this.act("Re-run", async (path) => { for (const id of failedRuns) await gh(["run", "rerun", id, "--failed"], path); }, cx), t))) : null,
         s.checks.length ? { id: "checks-toggle", open: checksOpen, onClick: () => localStorage.setItem("checks.open", checksOpen ? "0" : "1") } : null))
       .when(!s.checks.length, (el) => el.child(div().text_size(12).text_color(t.dim).child("No checks.")))
       .children(checksOpen ? [...failing, ...running].map(checkRow) : [])
