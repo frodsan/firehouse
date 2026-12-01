@@ -1,5 +1,5 @@
 import { div, svg } from "gpui-kit";
-import { v_flex, h_flex, TextView } from "gpui-base";
+import { v_flex, h_flex, TextView, TextareaState, Textarea } from "gpui-base";
 import { spaces, panes, exec, hc, run, theme, shared, setShared, notify, home, window, settings } from "herdr";
 
 export const updateBranchCommand = (base) => `/firehouse:update-branch ${base}`;
@@ -46,7 +46,7 @@ const THREADS = `query($owner: String!, $name: String!, $number: Int!) {
   viewer { login }
   repository(owner: $owner, name: $name) { pullRequest(number: $number) { reviewThreads(first: 100) { nodes {
     id isResolved path line
-    comments(first: 1) { totalCount nodes { id body url authorAssociation createdAt author { login } reactionGroups { content viewerHasReacted reactors { totalCount } } } }
+    comments(first: 30) { totalCount nodes { id body url authorAssociation createdAt author { __typename login } reactionGroups { content viewerHasReacted reactors { totalCount } } } }
   } } } }
 }`;
 
@@ -100,7 +100,7 @@ async function fetchStatus(cwd) {
       const first = thread.comments.nodes[0];
       // Threads you started are your own notes: nobody asks you to act on them.
       if (thread.isResolved || !first || first.author?.login === data.viewer.login) return [];
-      return [{ id: first.id, threadId: thread.id, author: first.author?.login ?? "ghost", member: MEMBER.includes(first.authorAssociation) && first.author?.login !== data.viewer.login, path: thread.path, line: thread.line, body: first.body, url: first.url, createdAt: first.createdAt, replies: Math.max(thread.comments.totalCount - 1, 0), reactions: (first.reactionGroups ?? []).map((g) => ({ content: g.content, count: g.reactors?.totalCount ?? 0, mine: Boolean(g.viewerHasReacted) })) }];
+      return [{ id: first.id, threadId: thread.id, author: first.author?.login ?? "ghost", member: MEMBER.includes(first.authorAssociation) && first.author?.login !== data.viewer.login, path: thread.path, line: thread.line, body: first.body, url: first.url, createdAt: first.createdAt, replies: Math.max(thread.comments.totalCount - 1, 0), reactions: (first.reactionGroups ?? []).map((g) => ({ content: g.content, count: g.reactors?.totalCount ?? 0, mine: Boolean(g.viewerHasReacted) })), bot: first.author?.__typename === "Bot", thread: thread.comments.nodes.slice(1).map((c) => ({ id: c.id, author: c.author?.login ?? "ghost", bot: c.author?.__typename === "Bot", body: c.body ?? "", createdAt: c.createdAt })) }];
     }).sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
   } catch {}
   return { ...view, autoMerge: Boolean(view.autoMergeRequest), checks: toChecks(view.statusCheckRollup), comments, fetchedAt: Date.now() };
@@ -127,6 +127,8 @@ export class PullRequestPanel {
     this.showPassed = false;
     this.expanded = new Set();
     this.reactions = new Map();
+    this.openThreads = new Set();
+    this.reply = null;
     this.picker = null;
     this.busy = null;
     this.lastSpace = null;
@@ -288,6 +290,61 @@ export class PullRequestPanel {
     });
   }
 
+  // The replies after a thread's first comment, as small blocks under the card.
+  threadReplies(k, t) {
+    return v_flex().gap(8).mt(2).pl(8).border_l_2().border_color(t.border)
+      .children(k.thread.map((c) => v_flex().gap(2)
+        .child(h_flex().gap(6).items_center().text_size(11.5)
+          .child(div().font_semibold().text_color(t.foreground).child(`@${c.author}`))
+          .when(c.bot, (el) => el.child(div().px(4).rounded(4).bg(t.raised).text_size(10.5).text_color(t.dim).child("bot")))
+          .child(div().flex_1())
+          .child(div().flex_none().text_color(t.dim).child(ago(c.createdAt))))
+        .child(div().text_size(12).text_color(t.muted).child(TextView.markdown(`reply-text-${c.id}`, plainBody(c.body) || "_(empty)_").selectable(true)))));
+  }
+
+  // One reply box at a time: Reply on another card moves it there, and Reply again closes it.
+  startReply(k, cx) {
+    if (this.reply?.id === k.id) { this.reply = null; cx.notify(); return; }
+    const state = TextareaState.new({ placeholder: "Reply", rows: 3 });
+    state.on("change", (_e, cx) => cx.notify());
+    this.reply = { id: k.id, state, posting: false, error: null };
+    cx.timer.after(40, () => state.focus?.());
+    cx.notify();
+  }
+
+  replyBox(k, t) {
+    const r = this.reply;
+    return v_flex().gap(6).pt(4)
+      .child(div().w_full().min_h(64).rounded(6).border_1().border_color(t.input).bg(t.background).p(6)
+        .child(Textarea.new(r.state).size_full().text_size(12).text_color(t.foreground)))
+      .when(Boolean(r.error), (el) => el.child(div().text_size(11.5).text_color(t.blocked).child(r.error ?? "")))
+      .child(h_flex().gap(6).items_center()
+        .child(div().flex_1())
+        .child(this.button("reply-cancel", "Cancel", (_e, cx) => { this.reply = null; cx.notify(); }, t))
+        .child(this.button("reply-send", r.posting ? "Sending…" : "Reply", (_e, cx) => this.sendReply(k, cx), t, true, r.posting)));
+  }
+
+  sendReply(k, cx) {
+    const r = this.reply;
+    const body = r?.state.value().trim();
+    if (!body || r.posting) return;
+    r.posting = true;
+    r.error = null;
+    cx.notify();
+    cx.spawn(async (cx) => {
+      const res = await exec("gh", ["api", "graphql", "-f", "query=mutation($t: ID!, $b: String!) { addPullRequestReviewThreadReply(input: { pullRequestReviewThreadId: $t, body: $b }) { comment { id } } }", "-f", `t=${k.threadId}`, "-f", `b=${body}`]).catch((e) => ({ code: 1, stderr: String(e) }));
+      if (res.code === 0) {
+        this.reply = null;
+        this.openThreads.add(k.id);
+        this.refresh(cx, true);
+      } else {
+        r.posting = false;
+        r.error = (res.stderr ?? "").trim().split("\n")[0] || "Could not post the reply.";
+      }
+      cx.notify();
+    });
+  }
+
   small(id, label, onClick, t) {
     return div().id(id).px(6).py(2).rounded(5).text_size(11.5).text_color(t.accent).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
       .on_click((_e, cx) => { cx.stop_propagation(); onClick(cx); }).child(label);
@@ -343,21 +400,39 @@ export class PullRequestPanel {
         .child(div().font_semibold().text_color(t.foreground).child(`@${k.author}`))
         .when(Boolean(k.path), (el) => el.child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(`${k.path.split("/").pop()}${k.line ? `:${k.line}` : ""}`)))
         .when(!k.path, (el) => el.child(div().flex_1()))
-        .child(div().flex_none().text_color(t.dim).child(`${ago(k.createdAt)}${k.replies ? ` · ${k.replies} ${k.replies === 1 ? "reply" : "replies"}` : ""}`)))
+        .when(k.bot, (el) => el.child(div().flex_none().px(4).rounded(4).bg(t.raised).text_size(10.5).text_color(t.dim).child("bot")))
+        .child(div().flex_none().text_color(t.dim).child(ago(k.createdAt)))
+        .when(k.replies > 0, (el) => el.child(div().id(`replies-${i}`).flex_none().text_color(t.accent).cursor_pointer().hover((st) => st.text_color(t.foreground))
+          .on_click((_e, cx) => { if (this.openThreads.has(k.id)) this.openThreads.delete(k.id); else this.openThreads.add(k.id); cx.notify(); })
+          .child(`${this.openThreads.has(k.id) ? "▾" : "▸"} ${k.replies} ${k.replies === 1 ? "reply" : "replies"}`))))
       .children(this.commentBody(k, t))
       .when(commentParts(k.body).long, (el) => el.child(div().id(`more-${i}`).text_size(11.5).text_color(t.accent).cursor_pointer().hover((st) => st.text_color(t.foreground))
         .on_click((_e, cx) => { if (this.expanded.has(k.id)) this.expanded.delete(k.id); else this.expanded.add(k.id); cx.notify(); })
         .child(this.expanded.has(k.id) ? "Show less" : "Show more")))
       .child(this.reactionsRow(t, k, s.fetchedAt))
+      .when(this.openThreads.has(k.id) && (k.thread ?? []).length > 0, (el) => el.child(this.threadReplies(k, t)))
       .child(h_flex().gap(2).pt(2)
         .child(this.small(`ask-${i}`, "Ask Claude", () => this.send(PROMPTS.opinion(s, [k])), t))
         .child(this.small(`address-${i}`, "Fix with Claude", () => this.send(PROMPTS.address(s, [k])), t))
+        .child(this.small(`reply-${i}`, "Reply", (cx) => this.startReply(k, cx), t))
         .child(this.small(`resolve-${i}`, "Mark resolved", (cx) => this.act("Mark resolved", () => gh(["api", "graphql", "-f", "query=mutation($id: ID!) { resolveReviewThread(input: { threadId: $id }) { clientMutationId } }", "-f", `id=${k.threadId}`], home()), cx), t))
         .child(div().flex_1())
         .child(h_flex().id(`open-${i}`).px(6).py(2).gap(4).items_center().rounded(5).text_size(11.5).text_color(t.accent).cursor_pointer().hover((st) => st.bg(t.hover).text_color(t.foreground))
           .tooltip("Open the thread on GitHub")
           .on_click((_e, cx) => { cx.stop_propagation(); exec("open", [k.url]); })
-          .child("GitHub").child(svg("mods/sessions/assets/external-link.svg").size(11))));
+          .child("GitHub").child(svg("mods/sessions/assets/external-link.svg").size(11))))
+      .when(this.reply?.id === k.id, (el) => el.child(this.replyBox(k, t)));
+    // People and Bots: with bot threads, chips pick which ones show. People is the default.
+    const bots = s.comments.filter((k) => k.bot);
+    const who = bots.length ? (this.commentWho ?? "people") : "all";
+    const shownComments = who === "bots" ? bots : who === "people" ? s.comments.filter((k) => !k.bot) : s.comments;
+    const whoChip = (id, label, count) => {
+      const on = who === id;
+      return h_flex().id(`who-${id}`).px(8).py(2).gap(5).items_center().rounded(6).text_size(11.5).cursor_pointer()
+        .when(on, (el) => el.bg(t.selected).text_color(t.foreground)).when(!on, (el) => el.text_color(t.muted).hover((st) => st.bg(t.hover).text_color(t.foreground)))
+        .on_click((_e, cx) => { this.commentWho = id; cx.notify(); })
+        .child(label).child(div().px(5).rounded(7).bg(t.raised).text_size(10.5).text_color(t.muted).child(String(count)));
+    };
     const busy = Boolean(this.busy);
     return frame(v_flex()
       .child(h_flex().pt(14).gap(6).items_center()
@@ -416,9 +491,11 @@ export class PullRequestPanel {
       .when(checksOpen && passed.length > 0, (el) => el.child(div().id("checks-passed").py(4).text_size(12).text_color(t.dim).cursor_pointer().hover((st) => st.text_color(t.foreground))
         .on_click((_e, cx) => { this.showPassed = !this.showPassed; cx.notify(); }).child(`${this.showPassed ? "▾" : "▸"} ${passed.length} passed`)))
       .when(checksOpen && this.showPassed, (el) => el.children(passed.map((k, i) => checkRow(k, `p${i}`))))
-      .child(this.heading(`Comments · ${s.comments.length} unresolved`, t, s.comments.length > 1 ? h_flex().gap(2).child(this.small("comments-ask", "Ask Claude", () => this.send(PROMPTS.opinion(s, s.comments)), t)).child(this.small("comments-address", "Fix all with Claude", () => this.send(PROMPTS.address(s, s.comments)), t)) : null))
+      .child(this.heading(`Comments · ${s.comments.length} unresolved`, t, shownComments.length > 1 ? h_flex().gap(2).child(this.small("comments-ask", "Ask Claude", () => this.send(PROMPTS.opinion(s, shownComments)), t)).child(this.small("comments-address", "Fix all with Claude", () => this.send(PROMPTS.address(s, shownComments)), t)) : null))
       .when(!s.comments.length, (el) => el.child(div().text_size(12).text_color(t.dim).child("No unresolved comments.")))
-      .children(s.comments.map(comment))
+      .when(bots.length > 0, (el) => el.child(h_flex().gap(4).pb(8).child(whoChip("people", "People", s.comments.length - bots.length)).child(whoChip("bots", "Bots", bots.length))))
+      .when(s.comments.length > 0 && !shownComments.length, (el) => el.child(div().text_size(12).text_color(t.dim).child(who === "bots" ? "No comments from bots." : "No comments from people.")))
+      .children(shownComments.map(comment))
       .child(div().pt(14).text_size(11).text_color(t.dim).child(`Updated ${ago(new Date(entry.fetchedAt).toISOString())} ago`)));
   }
 }
