@@ -383,7 +383,8 @@ export class PullRequestPanel {
           .child(svg(ICON(icon)).size(13).flex_none().text_color(on ? t.accent : t.muted))
           .child(div().flex_1().truncate().text_color(t.foreground).child(label))
           .child(div().flex_none().px(6).py(1).rounded(4).text_size(11).when(on, (el) => el.bg(t.selected).text_color(t.foreground)).when(!on, (el) => el.text_color(t.dim)).child(on ? "On" : "Off"));
-        return el.child(this.heading("Automatically", t))
+        const divider = () => div().h(1).bg(t.border);
+        return el.child(divider().mt(14)).child(this.heading("Automatically", t))
           .child(v_flex().gap(1)
             .child(toggle("pr-autofix", "Fix", "Claude fixes failed checks, conflicts and review comments.", autoFix, "wrench", () => {
               const all = { ...(shared("pr.autoFix") ?? {}) };
@@ -403,7 +404,8 @@ export class PullRequestPanel {
               if (autoSettle) all[c.s.id] = true;
               else delete all[c.s.id];
               setShared("sessions.noAutoSettle", all);
-            })));
+            })))
+          .child(divider().mt(10));
       })
       .child(this.heading(`Checks${s.checks.length ? ` · ${failing.length ? `${failing.length} failing` : running.length ? `${running.length} running` : "all passed"}` : ""}`, t,
         failing.length > 1 ? h_flex().gap(2).child(this.small("checks-why", "Why?", () => this.send(PROMPTS.investigate(s, failing)), t)).child(this.small("checks-fix", "Fix all", () => this.send(PROMPTS.fix(s, failing)), t))
