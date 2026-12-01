@@ -465,6 +465,12 @@ function autoFixBusy(id) {
 
 const mergeWaiting = (id) => map("pr.mergeWhenReady")[id] ?? null;
 
+// The GitHub page of a git remote URL, in https, ssh or git@ form, or null for other hosts.
+function githubUrl(remote) {
+  const m = remote.match(/github\.com[:/]([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/);
+  return m ? `https://github.com/${m[1]}/${m[2]}` : null;
+}
+
 // Reopens the session's closed pull request, from the right-click menu.
 async function reopenNow(entry) {
   const url = entry.pr?.url;
@@ -769,6 +775,11 @@ export default class Sessions extends View {
       if (entry?.branch && !entry.pr?.baseRefName && entry.cwd) cx.spawn(async (cx) => {
         const r = await exec("git", ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"], { cwd: entry.cwd, on: entry.machine ?? undefined }).catch(() => null);
         this.defaultBranch = r?.code === 0 ? r.stdout.trim().replace(/^origin\//, "") : null;
+        cx.notify();
+      });
+      if (entry?.cwd) cx.spawn(async (cx) => {
+        const r = await exec("git", ["remote", "get-url", "origin"], { cwd: entry.cwd, on: entry.machine ?? undefined }).catch(() => null);
+        this.repoUrl = r?.code === 0 ? githubUrl(r.stdout.trim()) : null;
         cx.notify();
       });
       return;
@@ -2592,8 +2603,9 @@ export default class Sessions extends View {
       .when(starred, (el) => el.child(line()))
       .when(starred, (el) => el.child(item("snooze", isSnoozed ? `Snoozed ${snoozeWord(id)} ${snoozeLabel(id)}…` : "Snooze…", () => openOverlay({ mod: "sessions", kind: "popup", width: 280, height: 300, props: { menu: { id, snoozeOnly: true, prOpen: open } } }), ICON("clock"))))
       .when(starred, (el) => el.child(item("pin", pinned(id) ? "Unpin" : "Pin", () => setPinned(id, !pinned(id)), `mods/workspace-chrome/${pinned(id) ? "pin-off" : "pin"}.svg`)))
-      .when(Boolean(url) || Boolean(updateFrom), (el) => el.child(line()))
-      .when(Boolean(url), (el) => el.child(item("github", "Open on GitHub", () => exec("open", [url]), ICON("external-link"))))
+      .when(Boolean(url) || Boolean(this.repoUrl) || Boolean(updateFrom), (el) => el.child(line()))
+      .when(Boolean(url), (el) => el.child(item("github", "Open PR on GitHub", () => exec("open", [url]), ICON("external-link"))))
+      .when(Boolean(this.repoUrl), (el) => el.child(item("github-repo", "Open repo on GitHub", () => exec("open", [this.repoUrl]), ICON("external-link"))))
       .when(Boolean(updateFrom), (el) => el.child(item("update-base", "Update branch", () => {
         const space = spaces().find((s) => s.id === id);
         if (space) this.sendToClaude(space, updateBranchCommand(updateFrom));
