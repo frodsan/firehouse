@@ -16,7 +16,7 @@ SYNC_ONLY=0
 
 LINKS=(
   layouts/Firehouse.json
-  themes/firehouse.json
+  themes/firehouse-dark.json
   themes/firehouse-light.json
   keys.json
 )
