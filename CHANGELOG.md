@@ -10,7 +10,6 @@ Newest first. To update, paste an install prompt from the README into Claude Cod
 - Claude on your Herdr config moves from `⌘,` to `⌥⌘,`.
 - Shortcuts moves from `⇧⌘/` to `⇧⌘H`.
 - `⌘N`, `⌘,` and `⇧⌘/` do what Herdr does again: new space, Herdr settings and Herdr's keys.
-- `⌘M` minimizes the window again, and `⌘A` selects all in a terminal again.
 - Installing Firehouse adds its keys to yours and leaves your other keys alone.
 - Herdr config is now a normal session in the sessions list, and `⌥⌘,` selects it. The pinned row in the chats list is gone. When a session already runs in your config folder, `⌥⌘,` selects that one.
 
@@ -20,6 +19,7 @@ Newest first. To update, paste an install prompt from the README into Claude Cod
 
 ### Bug fixes
 
+- `⌘M` minimizes the window and `⌘A` selects all in a terminal. Firehouse had replaced your key file with one that left them out.
 - The new session dialog no longer lists the chats folder, "workspace".
 
 ## 0.0.1 · 2026-12-01
