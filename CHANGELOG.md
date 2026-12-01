@@ -24,7 +24,10 @@ Firehouse keys now use `⌥⌘`, so they no longer replace Herdr's own keys.
 - `⌘N`, `⌘,` and `⇧⌘/` do what Herdr does again: new space, Herdr settings and Herdr's keys.
 - `⌘M` minimizes the window again, and `⌘A` selects all in a terminal again.
 - Installing Firehouse adds its keys to yours and leaves your other keys alone.
-- Fix: the new session dialog no longer lists the chats folder, "workspace".
+
+### Bug fixes
+
+- The new session dialog no longer lists the chats folder, "workspace".
 
 ## 0.0.1 · 2026-12-01
 
