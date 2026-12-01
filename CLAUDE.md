@@ -18,9 +18,13 @@ After you change a file in `mods/`, and after a pull that changes one, run `dev/
 
 ## Version
 
-The version is in `VERSION`, and the changes are in `CHANGELOG.md`. Both install into `~/.config/herdr-app/firehouse/`, where the mods read them. Herdr shows a "What's new" dialog when the version goes up.
+The version is in `VERSION`, and the changes are in `CHANGELOG.md`. Both install into `~/.config/herdr-app/firehouse/`, where the mods read them. The sessions mod shows a "What's new" dialog when the version goes up.
 
 - When a commit changes what a Firehouse user sees or does, bump the version in the same commit. Raise the minor number for a feature and the patch number for a fix. Internal changes, like refactors or RECIPE edits, need no bump.
 - Add an entry at the top of `CHANGELOG.md`: `## <version> · <date>`, then one short line for each change, written for the user. Start a fix with "Fix:".
 - Changes since the last bump can share one entry. Bump the version once per push, not once per commit.
 - Tag the release commit `v<version>` and push the tag.
+
+## Commit
+
+Commit straight to master. Do not create branches.
