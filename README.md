@@ -47,10 +47,10 @@ Paste the same prompt again. Claude sees the version you have, tells you what ch
 
 ## Clone it instead
 
-To change Firehouse, clone the repo and run its install script. It links the layout, themes, keys and skills to the clone, and copies the mods:
+To change Firehouse, clone the repo and run its development install script. It links the layout, themes, keys and skills to the clone, and copies the mods:
 
 ```
-git clone https://github.com/frodsan/firehouse.git && cd firehouse && ./install.sh
+git clone https://github.com/frodsan/firehouse.git && cd firehouse && dev/install.sh
 ```
 
-After a `git pull`, run `./install.sh --sync` to copy the new mods.
+After a `git pull`, run `dev/install.sh --sync` to copy the new mods.

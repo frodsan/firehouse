@@ -14,7 +14,7 @@ This repo is public. Everything in it, including commit messages, is published.
 
 ## Change a mod
 
-After you change a file in `mods/`, and after a pull that changes one, run `./install.sh --sync`. It copies the mods into `~/.config/herdr-app/mods`, and Herdr reloads them. Edit the mods only in this repo, because the sync overwrites the copies. Then run `herdr-app check ~/.config/herdr-app/mods/<mod>` and look for "check passed". `node --check` misses QuickJS parse errors.
+After you change a file in `mods/`, and after a pull that changes one, run `dev/install.sh --sync`. It copies the mods into `~/.config/herdr-app/mods`, and Herdr reloads them. Edit the mods only in this repo, because the sync overwrites the copies. Then run `herdr-app check ~/.config/herdr-app/mods/<mod>` and look for "check passed". `node --check` misses QuickJS parse errors.
 
 ## Version
 

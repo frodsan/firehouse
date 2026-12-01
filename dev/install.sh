@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 
-# Installs Firehouse from this clone into Herdr and Claude Code.
+# For working on Firehouse: installs it from this clone into Herdr and Claude Code.
+# People who only use Firehouse install it with the Claude prompt in the README.
 # It links the layout, themes and keys into ~/.config/herdr-app, and VERSION and CHANGELOG.md
 # into ~/.config/herdr-app/firehouse. It copies the mods, because Herdr reloads copied mods
 # but not linked ones, and links the Claude skills into ~/.claude/skills/firehouse.
 
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 HERDR="${HERDR_APP_HOME:-$HOME/.config/herdr-app}"
 SKILLS="$HOME/.claude/skills/firehouse"
 FORCE="${FORCE:-0}"
@@ -21,7 +22,7 @@ LINKS=(
 )
 
 usage() {
-  echo "Usage: install.sh [--force] [--sync]"
+  echo "Usage: dev/install.sh [--force] [--sync]"
   echo
   echo "Links the Firehouse layout, themes and keys into $HERDR, and VERSION and"
   echo "CHANGELOG.md into $HERDR/firehouse. Copies the mods there and links the skills"
