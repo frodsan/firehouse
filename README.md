@@ -36,27 +36,21 @@ The Pull request panel (`⌥⌘P`) shows the session's checks and reviews, and h
 Paste this into Claude Code:
 
 ```
-Read ~/.config/herdr-app/AGENTS.md, then add the Firehouse layout from https://github.com/frodsan/firehouse, with its firehouse folder.
-Also copy its skills/firehouse folder to ~/.claude/skills/firehouse.
+Read ~/.config/herdr-app/AGENTS.md, then add this layout: https://github.com/frodsan/firehouse
 ```
 
-Or clone the repo and run its install script. It links the layout, themes, keys and skills, and copies the mods:
+Claude follows the steps in [RECIPE.md](RECIPE.md#add-firehouse). It copies the layout, mods, themes and Claude skills, and asks before it changes a key you use.
+
+## Update
+
+Paste the same prompt again. Claude sees the version you have, tells you what changed, and replaces the Firehouse files. It keeps your settings and your own keys. Your version is at the bottom of Firehouse settings, and [CHANGELOG.md](firehouse/CHANGELOG.md) lists what each version changed.
+
+## Clone it instead
+
+To change Firehouse, clone the repo and run its install script. It links the layout, themes, keys and skills to the clone, and copies the mods:
 
 ```
 git clone https://github.com/frodsan/firehouse.git && cd firehouse && ./install.sh
 ```
 
 After a `git pull`, run `./install.sh --sync` to copy the new mods.
-
-## Update
-
-Your version is at the bottom of Firehouse settings. [CHANGELOG.md](firehouse/CHANGELOG.md) lists what each version changed. To update, paste this into Claude Code:
-
-```
-Update my Firehouse setup from https://github.com/frodsan/firehouse.
-Compare ~/.config/herdr-app/firehouse/VERSION with the VERSION on GitHub, and read the CHANGELOG.md entries in between.
-Replace my copies of the Firehouse mods, the Firehouse layout and themes, the firehouse folder, and ~/.claude/skills/firehouse from its skills/firehouse folder, with the GitHub versions.
-Keep my settings.json, shared.json and my own changes to keys.json. Then tell me what changed.
-```
-
-The next time Herdr starts, Firehouse shows what changed since your last version.
