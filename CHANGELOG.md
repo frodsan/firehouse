@@ -17,11 +17,11 @@ Three Firehouse keys move, so they no longer replace Herdr's own keys.
 - `⌘N`, `⌘,` and `⇧⌘/` do what Herdr does again: new space, Herdr settings and Herdr's keys.
 - `⌘M` minimizes the window again, and `⌘A` selects all in a terminal again.
 - Installing Firehouse adds its keys to yours and leaves your other keys alone.
+- Herdr config is now a normal session in the sessions list, and `⌥⌘K` selects it. The pinned row in the chats list is gone. When a session already runs in your config folder, `⌥⌘K` selects that one.
 
 ### Features
 
 - Archiving a chat no longer asks first. You can still open the chat from Archived.
-- Herdr config, the Claude session on your setup, is now pinned at the top of the chats list with a gear icon. It no longer shows in the sessions list.
 
 ### Bug fixes
 

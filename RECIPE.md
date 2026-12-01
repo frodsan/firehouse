@@ -69,7 +69,7 @@ Type is Herdr's UI font. Sidebar rows are 13px, meta lines 11px to 12px.
 | `⇧⌘C` | Swaps the sessions list and the chats list. |
 | `⇧⌘R` | Swaps the sessions list and the reviews list. |
 | `⇧⌘,` | Firehouse settings. The gear in the header opens it too. |
-| `⌥⌘K` | Herdr config: a Claude session in the folder that holds this config. It shows as a row with a gear icon pinned at the top of the chats list, and never in the sessions list. |
+| `⌥⌘K` | Herdr config: Claude in the git repo that holds `layouts/Firehouse.json`, through its link, or in `~/.config/herdr-app` when there is none. It runs on the current branch, with no worktree. It shows as a normal session, and it selects a session already open in that folder instead of starting a new one. |
 | `⇧⌘H` | Keyboard shortcuts dialog. |
 
 **New session.** Herdr fetches the default branch and creates a worktree with `wt switch <branch> --create`. Worktrunk runs its hooks, and Herdr starts Claude with the prompt and the model, effort and mode you picked. The dialog remembers the last choices. The branch is the settings prefix plus a slug that `claude -p` writes with the Text generation model and effort, Haiku at low effort by default, with a fallback from the prompt words.
@@ -123,7 +123,7 @@ Themes `themes/firehouse-dark.json` for dark mode and `themes/firehouse-light.js
 Mods:
 
 - `sessions`. With no props it is the list and owns all background work. Its roles are `header`, `bar`, `pr`, `composer`, `menu` and `welcome`. The welcome dialog opens on the first start and with `herdr-app do sessions.welcome`. `VERSION` and `CHANGELOG.md` install into `~/.config/herdr-app/firehouse`. When VERSION is newer than the shared key `firehouse.seenVersion`, the list opens a What's new dialog with the newer changelog entries. A first start only saves the version. `sessions.whats-new` and the What's new link in Firehouse settings show the whole changelog. Its Set up card has the branch prefix, an Appearance choice of Dark, Light or Match system that writes `appearance` in settings.json, and the tool checks. The header is the only copy that takes `sessions.*` commands. It forwards the rest to the list through the shared key `sessions.forward`. Code is split into `main.js`, `bar.js` for the tab bar, `pr.js` for the panel and `config.js` for the settings defaults. Icons are in `assets/`.
-- `chats`. With no props it draws the list. Its first row is always Herdr config, which runs `sessions.dev` and shows the space in the shared key `sessions.dev`. With `watch` it links new chat spaces, names them, closes exited chats, moves old archived chats to the Trash and handles `chats.new`.
+- `chats`. With no props it draws the list. With `watch` it links new chat spaces, names them, closes exited chats, moves old archived chats to the Trash and handles `chats.new`.
 - `custom-commands`. With no props it publishes the palette entries into a generated mod, `mods/custom-commands-local`. With `editor` it is the editor dialog.
 - `firehouse-settings`. The Firehouse settings dialog. It holds its own copy of the defaults and writes the shared key `firehouse.settings`. Each duration setting has chips and a field that takes `1m`, `12h`, `3d` or `5d1m`, saved in the setting's own unit, days or minutes, as a fraction when needed. Its last group, GitHub API, runs `gh api rate_limit` when it opens and every 10 seconds, and shows the GraphQL, REST and search limits with bars and reset times.
 - `shortcuts`. The shortcuts dialog. It reads `keys()`.

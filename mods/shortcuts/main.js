@@ -24,7 +24,7 @@ export default class Shortcuts extends View {
         ["sessions.next", "Next session"],
         ["sessions.focus", "Focus mode"],
         ["sessions.github", "Open the PR on GitHub"],
-        ["sessions.dev", "Edit Herdr config with Claude"],
+        ["sessions.dev", "Claude on your Herdr config"],
         ["sessions.shortcuts", "These shortcuts"],
       ]],
       ["Panels & tools", [

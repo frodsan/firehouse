@@ -355,17 +355,6 @@ export default class Chats extends View {
           .on_click((_e, cx) => { cx.stop_propagation(); this.confirmRemove(chat); })
           .child(svg("mods/workspace-chrome/x.svg").size(11)));
     };
-    // The Herdr config session, pinned on top. The sessions mod starts or shows it (sessions.dev).
-    const dev = spaces().find((sp) => sp.id === shared("sessions.dev"));
-    const devOn = Boolean(dev) && dev.id === activeId;
-    const configRow = h_flex().id("chat-config").px(8).py(6).mb(6).gap(8).items_center().rounded(8).cursor_pointer()
-      .when(devOn, (el) => el.bg(t.selected)).when(!devOn, (el) => el.hover((st) => st.bg(t.hover)))
-      .tooltip("Edit Herdr config with Claude")
-      .on_click(() => run("sessions.dev"))
-      .child(svg("mods/sessions/assets/settings.svg").size(13).flex_none().text_color(dev?.status === "working" ? t.working : dev?.status === "blocked" ? t.blocked : t.dim))
-      .child(v_flex().flex_1().min_w(0)
-        .child(div().truncate().text_size(13).text_color(t.foreground).child("Herdr config"))
-        .child(div().truncate().text_size(11).text_color(t.dim).child(dev?.status === "working" ? "working" : dev?.status === "blocked" ? "needs you" : dev ? "open" : "not started")));
     return v_flex().flex_1().min_h(0)
       .child(h_flex().flex_none().px(14).pt(4).pb(8).gap(8).items_center()
         .child(div().flex_1().text_size(12.5).font_medium().child("Chats"))
@@ -373,7 +362,6 @@ export default class Chats extends View {
           .on_click((_e, cx) => this.newChat(cx))
           .child(svg("mods/chats/assets/plus.svg").size(13))))
       .child(v_flex().id("chats-list").flex_1().min_h(0).px(8).pb(14).gap(2).overflow_y_scrollbar()
-        .child(configRow)
         .when(Boolean(this.chats) && active.length === 0, (el) => el.child(div().px(8).py(8).text_size(12.5).text_color(t.dim).child("No chats yet. Press + to start one.")))
         .children(active.map(row))
         .children(this.archivedList(archived, row, t)));

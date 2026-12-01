@@ -11,10 +11,8 @@ const PR_FRESH_MS = 5000;
 const CHATS_DIR = () => `${appHome()}/data/chats`;
 const CHATS_CWD = () => `${CHATS_DIR()}/workspace`;
 const isChatSpace = (s) => s.folder === CHATS_CWD() || Object.values(map("chats.space")).includes(s.id);
-const isDevSpace = (s) => Boolean(s.id) && s.id === shared("sessions.dev");
 // Chats and older Firehouse spaces run in folders under data/. They are not repos, so session lists skip them.
-// The Herdr config session shows in the chats list instead, so session lists skip it too.
-const isSideSpace = (s) => isChatSpace(s) || isDevSpace(s) || String(s.folder ?? "").startsWith(`${appHome()}/data/`);
+const isSideSpace = (s) => isChatSpace(s) || String(s.folder ?? "").startsWith(`${appHome()}/data/`);
 const reviewsWaiting = () => {
   const settled = map("reviews.settled");
   const snoozed = map("reviews.snoozed");
@@ -543,7 +541,7 @@ function snoozeLabel(id) {
 }
 
 export function hidden(id, now = Date.now()) {
-  return Boolean(shared("focus.on")) && (id === shared("sessions.dev") || !map("focus.starred")[id] || snoozed(id, now));
+  return Boolean(shared("focus.on")) && (!map("focus.starred")[id] || snoozed(id, now));
 }
 
 const pinned = (id) => Boolean(map("focus.pinned")[id]);
@@ -563,7 +561,6 @@ function workingFor(s) {
 }
 
 function star(id, on) {
-  if (on && id === shared("sessions.dev")) return;
   const starred = { ...map("focus.starred") };
   if (on) starred[id] = true;
   else delete starred[id];
@@ -1106,7 +1103,7 @@ export default class Sessions extends View {
     if (command === "reviews") return this.toggleReviews();
     if (command === "checkout-pr") return this.checkoutPr(cx);
     if (command === "new-session") return sidebarList() === "chats" ? run("chats.new") : this.openComposer();
-    if (command === "dev") return this.openDev(cx);
+    if (command === "dev") return cx.spawn(async () => this.openDev());
     if (command === "settings") return openSettings();
     if (command === "welcome") return openWelcome();
     if (command === "whats-new") return openWhatsNew();
@@ -1536,24 +1533,25 @@ export default class Sessions extends View {
     }
   }
 
+  // The git repo that holds the Firehouse layout, through its link, or the Herdr folder itself.
   async devFolder() {
     const r = await exec("sh", ["-c", 'cd "$(dirname "$(readlink -f "$1")")" 2>/dev/null && git rev-parse --show-toplevel', "sh", `${appHome()}/layouts/Firehouse.json`]).catch(() => null);
     return r?.code === 0 && r.stdout.trim() ? r.stdout.trim() : appHome();
   }
 
-  async openDev(cx) {
+  // Claude in the config folder, on its current branch. It reuses a session already open there.
+  async openDev() {
     const folder = await this.devFolder();
-    const existing = spaces().find((space) => space.id === shared("sessions.dev") && space.folder === folder);
+    const there = spaces().filter((space) => space.folder === folder && !isSideSpace(space));
+    const existing = there.find((space) => space.id === shared("sessions.dev")) ?? there[0];
+    if (this.activeView() !== "work") this.showView("work");
+    run("layout.select", { stack: "sidebar-lists", child: "sessions" });
     if (existing) {
-      if (this.activeView() !== "work") this.showView("work");
-      this.setChatsMode(true);
       run("space.select", { id: existing.id });
       this.openNewClaude(existing);
       return;
     }
     setShared("sessions.pending", [...(shared("sessions.pending") ?? []), { name: "Herdr config", dev: true, at: Date.now() }]);
-    if (this.activeView() !== "work") this.showView("work");
-    this.setChatsMode(true);
     run("space.new", { name: "Herdr config", folder, argv: [CLAUDE] });
   }
 
@@ -1573,7 +1571,7 @@ export default class Sessions extends View {
   async resumeAfterBoot() {
     if (!(await firstStartSinceBoot("sessions.bootResumed"))) return;
     const ps = panes();
-    for (const s of spaces().filter((sp) => !isSideSpace(sp) || isDevSpace(sp))) {
+    for (const s of spaces().filter((sp) => !isSideSpace(sp))) {
       if (claudePane(s, ps)) continue;
       const shell = s.tabs.map((tab) => ps.filter((p) => p.tab === tab.id)).find((own) => own.length === 1 && own[0].terminal && own[0].program?.key === "shell")?.[0];
       if (!shell) continue;
@@ -1635,9 +1633,9 @@ export default class Sessions extends View {
       if (Date.now() - p.at > 120000) return false;
       const space = sp.find((s) => s.named && s.name === p.name && !taken.has(s.id));
       if (!space) return true;
-      if (p.dev) setShared("sessions.dev", space.id);
       if (p.section) moveTo(space.id, p.section);
-      if (p.focus && !p.dev) star(space.id, true);
+      if (p.dev) setShared("sessions.dev", space.id);
+      if (p.focus) star(space.id, true);
       if (p.claude) setShared("sessions.claude", { ...map("sessions.claude"), [space.id]: p.claude });
       if (p.where) setShared("sessions.whereFile", { ...map("sessions.whereFile"), [space.id]: { file: p.where, machine: space.machine ?? null, at: Date.now() } });
       return false;
@@ -1657,7 +1655,7 @@ export default class Sessions extends View {
     const fresh = sp.filter((s) => !this.known.has(s.id));
     for (const s of fresh) {
       this.known.add(s.id);
-      if (shared("focus.on") && s.id !== shared("sessions.dev") && !(shared("sessions.pending") ?? []).some((p) => p.dev && p.name === s.name)) star(s.id, true);
+      if (shared("focus.on")) star(s.id, true);
     }
   }
 
@@ -1797,7 +1795,7 @@ export default class Sessions extends View {
           .on_click((_e, cx) => { cx.stop_propagation(); cx.spawn(async () => settleSession(this.entry(row))); })
           .child(svg(ICON("check")).size(13)),
       )
-      .when(s.id !== shared("sessions.dev") && !shared("focus.on"), (el) => el.child(
+      .when(!shared("focus.on"), (el) => el.child(
         div().id(`star-${s.id}`).flex_none().p(3).rounded(4).text_color(starred ? t.working : t.dim).when(!starred, this.reveal(`row-${s.id}`))
           .tooltip(starred ? "Remove from focus mode" : "Add to focus mode: it shows only these sessions")
           .hover((st) => st.bg(t.raised).text_color(starred ? t.working : t.foreground))
@@ -2479,7 +2477,7 @@ export default class Sessions extends View {
     const updateFrom = p.menu.entry?.branch && !DEFAULT_BRANCHES.has(p.menu.entry.branch) ? (p.menu.entry.pr?.baseRefName || this.defaultBranch || null) : null;
     const noAutoSettle = Boolean(map("sessions.noAutoSettle")[id]);
     return v_flex().id("sessions-menu").w_full().p(4).bg(t.popover)
-      .when(id !== shared("sessions.dev"), (el) => el.child(item("focus", starred ? "Remove from focus mode" : "Add to focus mode", () => star(id, !starred), ICON(starred ? "bulb-fill" : "bulb"))))
+      .child(item("focus", starred ? "Remove from focus mode" : "Add to focus mode", () => star(id, !starred), ICON(starred ? "bulb-fill" : "bulb")))
       .child(item("settle", "Settle", () => request({ kind: "settle", entry: p.menu.entry }), ICON("check")))
       .when(starred, (el) => el.child(line()))
       .when(starred, (el) => el.child(item("snooze", isSnoozed ? `Snoozed ${snoozeWord(id)} ${snoozeLabel(id)}…` : "Snooze…", () => openOverlay({ mod: "sessions", kind: "popup", width: 280, height: 300, props: { menu: { id, snoozeOnly: true, prOpen: open } } }), ICON("clock"))))
