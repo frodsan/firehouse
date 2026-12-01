@@ -1612,7 +1612,7 @@ export default class Sessions extends View {
 
   openComposer(preferred = null, preferredSection = null) {
     const ps = panes();
-    const all = spaces().map((space) => this.info(space, ps));
+    const all = spaces().filter((space) => !isSideSpace(space)).map((space) => this.info(space, ps));
     const folders = [...new Set([...all.map((r) => r.folderKey), ...(shared("sessions.folders") ?? [])])].filter((key) => JSON.parse(key)[1] !== home()).sort((a, b) => byName(base(JSON.parse(a)[1]), base(JSON.parse(b)[1])));
     const active = all.find((r) => r.s.active);
     const folder = preferred && folders.includes(preferred) ? preferred : active && folders.includes(active.folderKey) ? active.folderKey : folders[0] ?? null;
