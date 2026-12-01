@@ -385,8 +385,7 @@ export class PullRequestPanel {
     // Each GitHub Actions run with a failed check, once, so Re-run all reruns every failed job.
     const failedRuns = [...new Set(failing.map((k) => runIds(k)?.[1]).filter(Boolean))];
     const running = s.checks.filter((k) => k.state === "running");
-    const passed = s.checks.filter((k) => k.state === "passed" || k.state === "skipped");
-    // Only failing checks are listed. Running and passed ones are counts in the heading.
+    // Only failing checks are listed, and running ones are a count. With neither, the section is hidden.
     const checksOpen = localStorage.getItem("checks.open") !== "0";
     const checkRow = (k, i) => h_flex().id(`check-${i}`).py(4).gap(8).items_center().text_size(12)
       .child(div().size(7).rounded(4).flex_none().bg(k.state === "failed" ? t.ansi1 : k.state === "running" ? t.working : t.done).when(k.state === "running", (el) => el.loop("opacity", { from: 0.35, to: 1, period: 1200 })))
@@ -485,11 +484,10 @@ export class PullRequestPanel {
             }))))
           .child(divider().mt(10));
       })
-      .child(this.heading(`Checks${s.checks.length ? ` · ${[failing.length && `${failing.length} failing`, running.length && `${running.length} running`, passed.length && `${passed.length} passed`].filter(Boolean).join(" · ")}` : ""}`, t,
+      .when(failing.length > 0 || running.length > 0, (el) => el.child(this.heading(`Checks · ${[failing.length && `${failing.length} failing`, running.length && `${running.length} running`].filter(Boolean).join(" · ")}`, t,
         failing.length > 1 ? h_flex().gap(2).child(this.small("checks-why", "Why?", () => this.send(PROMPTS.investigate(s, failing)), t)).child(this.small("checks-fix", "Fix all", () => this.send(PROMPTS.fix(s, failing)), t))
           .when(failedRuns.length > 0, (el) => el.child(this.small("checks-rerun", "Re-run all", (cx) => this.act("Re-run", async (path) => { for (const id of failedRuns) await gh(["run", "rerun", id, "--failed"], path); }, cx), t))) : null,
-        failing.length ? { id: "checks-toggle", open: checksOpen, onClick: () => localStorage.setItem("checks.open", checksOpen ? "0" : "1") } : null))
-      .when(!s.checks.length, (el) => el.child(div().text_size(12).text_color(t.dim).child("No checks.")))
+        failing.length ? { id: "checks-toggle", open: checksOpen, onClick: () => localStorage.setItem("checks.open", checksOpen ? "0" : "1") } : null)))
       .children(checksOpen ? failing.map(checkRow) : [])
       .child(this.heading(`Comments · ${s.comments.length} unresolved`, t, shownComments.length > 1 ? h_flex().gap(2).child(this.small("comments-ask", "Ask Claude", () => this.send(PROMPTS.opinion(s, shownComments)), t)).child(this.small("comments-address", "Fix all with Claude", () => this.send(PROMPTS.address(s, shownComments)), t)) : null))
       .when(!s.comments.length, (el) => el.child(div().text_size(12).text_color(t.dim).child("No unresolved comments.")))
