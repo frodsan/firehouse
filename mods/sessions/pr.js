@@ -124,7 +124,6 @@ export class PullRequestPanel {
     this.cache = shared("pr.cache") ?? {};
     this.loading = new Set();
     this.error = {};
-    this.showPassed = false;
     this.expanded = new Set();
     this.reactions = new Map();
     this.openThreads = new Set();
@@ -387,7 +386,8 @@ export class PullRequestPanel {
     const failedRuns = [...new Set(failing.map((k) => runIds(k)?.[1]).filter(Boolean))];
     const running = s.checks.filter((k) => k.state === "running");
     const passed = s.checks.filter((k) => k.state === "passed" || k.state === "skipped");
-    const checksOpen = localStorage.getItem("checks.open") === "1";
+    // Only failing checks are listed. Running and passed ones are counts in the heading.
+    const checksOpen = localStorage.getItem("checks.open") !== "0";
     const checkRow = (k, i) => h_flex().id(`check-${i}`).py(4).gap(8).items_center().text_size(12)
       .child(div().size(7).rounded(4).flex_none().bg(k.state === "failed" ? t.ansi1 : k.state === "running" ? t.working : t.done).when(k.state === "running", (el) => el.loop("opacity", { from: 0.35, to: 1, period: 1200 })))
       .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).cursor_pointer().on_click(() => k.url && exec("open", [k.url])).child(`${k.workflow ? `${k.workflow} / ` : ""}${k.name}`))
@@ -459,8 +459,11 @@ export class PullRequestPanel {
           .child(div().flex_1().truncate().text_color(t.foreground).child(label))
           .child(div().flex_none().px(6).py(1).rounded(4).text_size(11).when(on, (el) => el.bg(t.selected).text_color(t.foreground)).when(!on, (el) => el.text_color(t.dim)).child(on ? "On" : "Off"));
         const divider = () => div().h(1).bg(t.border);
-        return el.child(divider().mt(14)).child(this.heading("Automatically", t))
-          .child(v_flex().gap(1)
+        // Folded by default. The heading names the switches that are on.
+        const autoOpen = localStorage.getItem("auto.open") === "1";
+        const on = [autoFix && "Fix", autoMerge && "Merge", autoSettle && "Settle"].filter(Boolean);
+        return el.child(divider().mt(14)).child(this.heading(`Automatically${on.length ? ` · ${on.join(", ")} on` : ""}`, t, null, { id: "auto-toggle", open: autoOpen, onClick: () => localStorage.setItem("auto.open", autoOpen ? "0" : "1") }))
+          .when(autoOpen, (el) => el.child(v_flex().gap(1)
             .child(toggle("pr-autofix", "Fix", "Claude fixes failed checks, conflicts and review comments.", autoFix, "wrench", () => {
               const all = { ...(shared("pr.autoFix") ?? {}) };
               if (all[c.s.id]) delete all[c.s.id];
@@ -479,18 +482,15 @@ export class PullRequestPanel {
               if (autoSettle) all[c.s.id] = true;
               else delete all[c.s.id];
               setShared("sessions.noAutoSettle", all);
-            })))
+            }))))
           .child(divider().mt(10));
       })
-      .child(this.heading(`Checks${s.checks.length ? ` · ${failing.length ? `${failing.length} failing` : running.length ? `${running.length} running` : "all passed"}` : ""}`, t,
+      .child(this.heading(`Checks${s.checks.length ? ` · ${[failing.length && `${failing.length} failing`, running.length && `${running.length} running`, passed.length && `${passed.length} passed`].filter(Boolean).join(" · ")}` : ""}`, t,
         failing.length > 1 ? h_flex().gap(2).child(this.small("checks-why", "Why?", () => this.send(PROMPTS.investigate(s, failing)), t)).child(this.small("checks-fix", "Fix all", () => this.send(PROMPTS.fix(s, failing)), t))
           .when(failedRuns.length > 0, (el) => el.child(this.small("checks-rerun", "Re-run all", (cx) => this.act("Re-run", async (path) => { for (const id of failedRuns) await gh(["run", "rerun", id, "--failed"], path); }, cx), t))) : null,
-        s.checks.length ? { id: "checks-toggle", open: checksOpen, onClick: () => localStorage.setItem("checks.open", checksOpen ? "0" : "1") } : null))
+        failing.length ? { id: "checks-toggle", open: checksOpen, onClick: () => localStorage.setItem("checks.open", checksOpen ? "0" : "1") } : null))
       .when(!s.checks.length, (el) => el.child(div().text_size(12).text_color(t.dim).child("No checks.")))
-      .children(checksOpen ? [...failing, ...running].map(checkRow) : [])
-      .when(checksOpen && passed.length > 0, (el) => el.child(div().id("checks-passed").py(4).text_size(12).text_color(t.dim).cursor_pointer().hover((st) => st.text_color(t.foreground))
-        .on_click((_e, cx) => { this.showPassed = !this.showPassed; cx.notify(); }).child(`${this.showPassed ? "▾" : "▸"} ${passed.length} passed`)))
-      .when(checksOpen && this.showPassed, (el) => el.children(passed.map((k, i) => checkRow(k, `p${i}`))))
+      .children(checksOpen ? failing.map(checkRow) : [])
       .child(this.heading(`Comments · ${s.comments.length} unresolved`, t, shownComments.length > 1 ? h_flex().gap(2).child(this.small("comments-ask", "Ask Claude", () => this.send(PROMPTS.opinion(s, shownComments)), t)).child(this.small("comments-address", "Fix all with Claude", () => this.send(PROMPTS.address(s, shownComments)), t)) : null))
       .when(!s.comments.length, (el) => el.child(div().text_size(12).text_color(t.dim).child("No unresolved comments.")))
       .when(bots.length > 0, (el) => el.child(h_flex().gap(4).pb(8).child(whoChip("people", "People", s.comments.length - bots.length)).child(whoChip("bots", "Bots", bots.length))))

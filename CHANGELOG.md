@@ -24,6 +24,7 @@ Read ~/.config/herdr-app/AGENTS.md, then add this layout from its latest release
 
 ### Enhancements
 
+- The pull request panel lists only failing checks, and folds Automatically, with its heading naming the switches that are on.
 - In the pull request panel, you can read and reply to review threads, and filter them by people or bots.
 - Review comments in the pull request panel show as formatted Markdown, with compact suggestions and reactions you can add.
 - The pull request panel has Reopen and GitHub buttons, and its automatic actions are On and Off switches, as in the right-click menu.
