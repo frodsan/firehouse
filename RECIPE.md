@@ -9,7 +9,7 @@ Read Herdr's `AGENTS.md` and every file here before you write anything. Firehous
 1. Tell the person what Firehouse does outside its folders. The mods run `gh`, `git`, `wt`, `claude`, `lazygit` and `nvim`, and `jq` when it is installed. They reach GitHub through `gh`, read `~/.claude/projects` for chat titles and conversations, and write `appearance` and `sounds` in `~/.config/herdr-app/settings.json`.
 2. Copy these into `~/.config/herdr-app` at the same paths: `layouts/Firehouse.json`, the six folders in `mods/`, `themes/firehouse-dark.json`, `themes/firehouse-light.json`. Copy `VERSION` and `CHANGELOG.md` into `~/.config/herdr-app/firehouse/`.
 3. Copy `skills/firehouse` to `~/.claude/skills/firehouse`. Auto-fix, the update-branch button and spin-offs need it.
-4. Merge `keys.json` into the person's, as `AGENTS.md` says. Firehouse replaces three Herdr keys: `⌘N`, `⌘,` and `⇧⌘/`. Ask before you replace those, or any key the person already uses.
+4. Merge `keys.json` into the person's, as `AGENTS.md` says. Firehouse adds keys only and keeps every Herdr default key. Its own keys use `⌥⌘`, except `⌘↑` and `⌘↓`. Ask before you replace a key the person bound themselves.
 5. Run `herdr-app check` on each mod, then `layout.switch {name: "Firehouse"}`. The welcome dialog lists any missing tools.
 
 ### Update
@@ -18,7 +18,7 @@ If `~/.config/herdr-app/firehouse/VERSION` exists, Firehouse is already installe
 
 - Use the files of the latest release, at https://github.com/frodsan/firehouse/releases/latest. Compare the installed `VERSION` with that release's `VERSION`, and tell the person the `CHANGELOG.md` entries in between.
 - Replace the files from steps 2 and 3 with the ones here. If they are links into a clone of this repo, run `git pull` and `dev/install.sh --sync` in the clone instead.
-- Keep the person's `settings.json`, `shared.json`, `data/` and their own changes to `keys.json`. Only add new Firehouse keys.
+- Keep the person's `settings.json`, `shared.json`, `data/` and their own changes to `keys.json`. Add new Firehouse keys. When a `sessions.*` action moved to a new key, remove the old binding, and give that key back its Herdr default if it has one.
 - Then run step 5. Herdr shows the changes in a What's new dialog.
 
 ## What you see
@@ -57,20 +57,20 @@ Type is Herdr's UI font. Sidebar rows are 13px, meta lines 11px to 12px.
 
 | Key | Action |
 |---|---|
-| `⌘N` | New session dialog. It takes a prompt and a folder. While the sidebar shows the chats list, it starts a new chat. |
+| `⌥⌘N` | New session dialog. It takes a prompt and a folder. While the sidebar shows the chats list, it starts a new chat. |
 | `⌘B` | Shows or hides the sidebar. |
 | `⌘↑`, `⌘↓` | Previous and next session in the order the sidebar shows. |
-| `⇧⌘F` | Focus mode. It shows starred sessions only and turns sounds off. |
-| `⇧⌘G` | Opens the pull request on GitHub. |
-| `⌘E` | Files: Neovim in a pane on the right, in the session's worktree. |
+| `⌥⌘F` | Focus mode. It shows starred sessions only and turns sounds off. |
+| `⌥⌘G` | Opens the pull request on GitHub. |
+| `⌥⌘E` | Files: Neovim in a pane on the right, in the session's worktree. |
 | `⌥⌘C` | Changes: lazygit in a pane on the right. |
-| `⇧⌘T` | A "Rails console" tab running `bin/rails console`. |
+| `⌥⌘T` | A "Rails console" tab running `bin/rails console`. |
 | `⌥⌘P` | Shows or hides the Pull request panel. |
-| `⇧⌘C` | Swaps the sessions list and the chats list. |
-| `⇧⌘R` | Swaps the sessions list and the reviews list. |
-| `⇧⌘,` | Firehouse settings. The gear in the header opens it too. |
-| `⌘,` | A Claude session in the folder that holds this config. |
-| `⇧⌘/` | Keyboard shortcuts dialog. |
+| `⌥⌘L` | Swaps the sessions list and the chats list. |
+| `⌥⌘R` | Swaps the sessions list and the reviews list. |
+| `⌥⌘,` | Firehouse settings. The gear in the header opens it too. |
+| `⌥⌘K` | A Claude session in the folder that holds this config. |
+| `⌥⌘/` | Keyboard shortcuts dialog. |
 
 **New session.** Herdr fetches the default branch and creates a worktree with `wt switch <branch> --create`. Worktrunk runs its hooks, and Herdr starts Claude with the prompt and the model, effort and mode you picked. The dialog remembers the last choices. The branch is the settings prefix plus a slug that `claude -p` writes with the Text generation model and effort, Haiku at low effort by default, with a fallback from the prompt words.
 
@@ -157,9 +157,9 @@ Shared keys: `firehouse.settings` holds the settings, `commands.list` the custom
 
 - `herdr-app check` passes for `mods/sessions`, `mods/chats`, `mods/custom-commands` and `mods/shortcuts`, and `herdr-app status` shows no errors.
 - `layout.switch {name: "Firehouse"}` shows the sidebar, the tab bar and the status bar with the sizes above.
-- `⌘N` with a prompt creates a worktree on a new branch with the settings prefix, and the space shows Claude working with a pulsing dot.
+- `⌥⌘N` with a prompt creates a worktree on a new branch with the settings prefix, and the space shows Claude working with a pulsing dot.
 - A session with an open pull request shows its number, review state and CI dot, and `⌥⌘P` opens the panel with its checks.
 - `herdr-app do chats.new` works while the chats list is hidden, and pressing `ctrl+d` twice in that chat closes its space within 2 seconds and moves the chat to Archived.
-- `⇧⌘R` shows the pull requests waiting for your review, and a click shows one in the main panel with only your files under Files.
-- `⇧⌘/` lists every key from `keys.json`, and `⇧⌘,` opens Firehouse settings.
+- `⌥⌘R` shows the pull requests waiting for your review, and a click shows one in the main panel with only your files under Files.
+- `⌥⌘/` lists every key from `keys.json`, and `⌥⌘,` opens Firehouse settings.
 - A custom command added in the editor shows in the command palette and opens a terminal on the right.

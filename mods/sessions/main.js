@@ -292,13 +292,15 @@ function prettyKey(combo) {
   return mods + ({ up: "↑", down: "↓", left: "←", right: "→", enter: "↵", escape: "Esc", "/": "/", ",": "," }[key] ?? key.toUpperCase());
 }
 const keyLabel = (action) => (keyOf(action) ? prettyKey(keyOf(action)) : null);
+// "Label (⌥⌘N)" with the key keys.json binds to action, or the label alone when none.
+const withKey = (text, action) => (keyLabel(action) ? `${text} (${keyLabel(action)})` : text);
 
 const WELCOME_TOOLS = [
   ["wt", "command -v wt", "Creates the worktree of each new session.", "brew install worktrunk"],
   ["gh", "gh auth status", "Pull requests, auto-fix and merge when ready.", "brew install gh, then gh auth login"],
   ["claude", "command -v claude", "Runs in every session.", "npm install -g @anthropic-ai/claude-code"],
-  ["nvim", "command -v nvim", "Files (⌘E) opens Neovim beside Claude.", "brew install neovim ripgrep fd tree-sitter-cli, then git clone https://github.com/LazyVim/starter ~/.config/nvim"],
-  ["lazygit", "command -v lazygit", "Changes (⌥⌘C) opens lazygit beside Claude.", "brew install lazygit"],
+  ["nvim", "command -v nvim", "Files opens Neovim beside Claude.", "brew install neovim ripgrep fd tree-sitter-cli, then git clone https://github.com/LazyVim/starter ~/.config/nvim"],
+  ["lazygit", "command -v lazygit", "Changes opens lazygit beside Claude.", "brew install lazygit"],
 ];
 const WELCOME_SKILLS = ["pr-autofix", "pr-fix", "update-branch", "spin-off"];
 
@@ -1798,7 +1800,7 @@ export default class Sessions extends View {
           .on_click((_e, cx) => { cx.stop_propagation(); star(s.id, !starred); cx.notify(); })
           .child(svg(ICON(starred ? "bulb-fill" : "bulb")).size(13)),
       ))
-      .when(s.id === shared("sessions.dev"), (el) => el.child(div().flex_none().px(5).py(1).rounded(4).bg(t.raised).text_size(10.5).text_color(t.dim).tooltip("Claude on your Herdr config (⌘,). Never shown in focus mode.").child("config")));
+      .when(s.id === shared("sessions.dev"), (el) => el.child(div().flex_none().px(5).py(1).rounded(4).bg(t.raised).text_size(10.5).text_color(t.dim).tooltip(`${withKey("Claude on your Herdr config", "sessions.dev")}. Never shown in focus mode.`).child("config")));
   }
 
   sectionHeader(section, rows, folderKey, t) {
@@ -1879,7 +1881,7 @@ export default class Sessions extends View {
       .when(!focus, (el) => el.child(div().id(`folder-section-${folderKey}`).map(this.reveal(`folder-${folderKey}`)).flex_none().p(3).rounded(4).text_color(t.dim).hover((st) => st.bg(t.raised).text_color(t.foreground)).tooltip("New section")
         .on_click((_e, cx) => { cx.stop_propagation(); if (collapsed) this.toggleFolder(folderKey, cx); this.startEditing({ kind: "new", folder: folderKey }, "", cx); })
         .child(svg("mods/workspace-chrome/layers.svg").size(12))))
-      .child(div().id(`folder-new-${folderKey}`).flex_none().p(3).rounded(4).text_color(t.dim).map(this.reveal(`folder-${folderKey}`)).hover((st) => st.bg(t.raised).text_color(t.foreground)).tooltip(path === home() ? "New space here" : "New session in this folder (⌘N)")
+      .child(div().id(`folder-new-${folderKey}`).flex_none().p(3).rounded(4).text_color(t.dim).map(this.reveal(`folder-${folderKey}`)).hover((st) => st.bg(t.raised).text_color(t.foreground)).tooltip(path === home() ? "New space here" : withKey("New session in this folder", "sessions.new-session"))
         .on_click((_e, cx) => {
           cx.stop_propagation();
           if (path === home()) run("space.new", { folder: path, machine: on ?? "", argv: [CLAUDE] });
@@ -1952,7 +1954,7 @@ export default class Sessions extends View {
         .on_click((_e, cx) => this.refreshNow(cx))
         .child(this.manualRefresh ? svg(ICON("spinner")).size(13).spin(900) : svg(ICON("refresh")).size(13)))
       .child(button("folder-add", "Add a folder", "folder-plus", (_e, cx) => cx.spawn(async (cx) => { await this.addPickedFolder(); cx.notify(); })))
-      .child(button("session-new", "New session (⌘N)", "plus", () => run("sessions.new-session")));
+      .child(button("session-new", withKey("New session", "sessions.new-session"), "plus", () => run("sessions.new-session")));
     return v_flex().size_full().min_h(0).bg(t.chrome)
       .on_mouse_up("left", (_e, cx) => { this.pressed = null; this.over = null; cx.notify(); })
       .child(heading)
@@ -1972,17 +1974,17 @@ export default class Sessions extends View {
     return h_flex().w_full().h(34).pl(10).pr(8).flex_none().items_center().gap(4).text_size(12).text_color(t.dim)
       .child(div().id("chats-toggle").p(5).rounded(6).text_color(this.chatsMode ? t.accent : t.dim).when(this.chatsMode, (el) => el.bg(t.raised))
         .hover((st) => st.bg(t.hover).text_color(this.chatsMode ? t.accent : t.foreground))
-        .tooltip(this.chatsMode ? "Back to the sessions (⇧⌘C)" : "Chats with Claude (⇧⌘C)")
+        .tooltip(this.chatsMode ? withKey("Back to the sessions", "sessions.chats") : withKey("Chats with Claude", "sessions.chats"))
         .on_click((_e, cx) => { this.toggleChats(); cx.notify(); })
         .child(svg(ICON("chat")).size(14)))
       .child(div().id("focus-toggle").p(5).rounded(6).text_color(focus ? t.accent : t.dim).when(focus, (el) => el.bg(t.raised))
         .hover((st) => st.bg(t.hover).text_color(focus ? t.accent : t.foreground))
-        .tooltip(focus ? "Stop focus mode (⌘⇧F)" : "Focus mode (⌘⇧F): only the sessions you added, sounds off")
+        .tooltip(focus ? withKey("Stop focus mode", "sessions.focus") : `${withKey("Focus mode", "sessions.focus")}: only the sessions you added, sounds off`)
         .on_click((_e, cx) => cx.spawn(async (cx) => { await this.focusPressed(); cx.notify(); }))
         .child(svg(ICON("focus")).size(14)))
       .child(div().id("reviews-toggle").relative().p(5).rounded(6).text_color(this.reviewsMode ? t.accent : t.dim).when(this.reviewsMode, (el) => el.bg(t.raised))
         .hover((st) => st.bg(t.hover).text_color(this.reviewsMode ? t.accent : t.foreground))
-        .tooltip(this.reviewsMode ? "Back to the sessions (⇧⌘R)" : `Reviews (⇧⌘R)${reviewsWaiting() ? `: ${reviewsWaiting()} waiting` : ""}`)
+        .tooltip(this.reviewsMode ? withKey("Back to the sessions", "sessions.reviews") : `${withKey("Reviews", "sessions.reviews")}${reviewsWaiting() ? `: ${reviewsWaiting()} waiting` : ""}`)
         .on_click((_e, cx) => { this.toggleReviews(); cx.notify(); })
         .child(svg(ICON("pr-open")).size(14))
         .when(reviewsWaiting() > 0, (el) => el.child(div().absolute().top(1).right(1).size(7).rounded(4).bg(t.accent))))
@@ -1998,7 +2000,7 @@ export default class Sessions extends View {
           .when(count > 0, (el) => el.child(div().absolute().top(1).right(1).size(7).rounded(4).bg(t.accent)));
       }))
       .child(div().flex_1())
-      .child(div().id("settings-open").p(5).rounded(6).hover((st) => st.bg(t.hover).text_color(t.foreground)).tooltip("Firehouse settings (⇧⌘,)")
+      .child(div().id("settings-open").p(5).rounded(6).hover((st) => st.bg(t.hover).text_color(t.foreground)).tooltip(withKey("Firehouse settings", "sessions.settings"))
         .on_click(() => openSettings())
         .child(svg(ICON("settings")).size(14)));
   }
