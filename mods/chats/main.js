@@ -298,7 +298,7 @@ export default class Chats extends View {
   archiveChat(chat, cx) {
     cx.spawn(async (cx) => {
       const spaceId = map("chats.space")[chat.id];
-      if (spaces().some((sp) => sp.id === spaceId)) run("space.close", { id: spaceId });
+      if (spaces().some((sp) => sp.id === spaceId)) run("space.close", { id: spaceId, confirmed: true });
       await setArchived(chat.id, true);
       await this.loadChats(cx);
     });

@@ -27,6 +27,7 @@ Firehouse keys now use `⌥⌘`, so they no longer replace Herdr's own keys.
 
 ### Features
 
+- Archiving a chat no longer asks first. You can still open the chat from Archived.
 - Herdr config, the Claude session on your setup, is now pinned at the top of the chats list with a gear icon. It no longer shows in the sessions list.
 
 ### Bug fixes
