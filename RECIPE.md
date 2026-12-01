@@ -124,7 +124,7 @@ Shared keys: `firehouse.settings` holds the settings, `commands.list` the custom
 ## Watch out
 
 - The mods reach GitHub through `gh`, run programs with `exec` and `hc`, and read `~/.claude/projects` for chat titles and conversations.
-- Auto-fix, the update-branch button and spin-offs call Claude Code skills from the `firehouse` plugin: `pr-autofix`, `pr-fix`, `update-branch` and `spin-off`. In this repo they are in `.claude/skills/firehouse`. Without them those features do nothing.
+- Auto-fix, the update-branch button and spin-offs call Claude Code skills from the `firehouse` plugin: `pr-autofix`, `pr-fix`, `update-branch` and `spin-off`. In this repo they are in `skills/firehouse`. Without them those features do nothing.
 - `shared(key)` returns `null` for a missing key. Test with `== null`, not `=== undefined`.
 - A mod copy starts the first time its block shows. A stack child that never showed, like the chats list, runs no timers. Background work needs a 0px block. Only one copy should handle a mod command, so the chats list does not call `nextCommand()`.
 - Herdr runs `argv` agents in the login shell, which stays open after the agent exits. After Claude exits, the terminal still reports `app: "claude-code"`. Check `program.key === "claude"` or an agent status instead.
