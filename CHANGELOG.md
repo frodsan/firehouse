@@ -24,6 +24,7 @@ Read ~/.config/herdr-app/AGENTS.md, then add this layout from its latest release
 
 ### Enhancements
 
+- The pull request panel has Reopen and Open on GitHub buttons, and its automatic actions are On and Off switches, as in the right-click menu.
 - The pull request panel has Re-run all for failed checks.
 - Right-click a session to mark its draft pull request ready for review, or to reopen a closed one.
 - In a review, All and Unresolved comments open every file that is not marked Viewed, so you no longer open them one by one.

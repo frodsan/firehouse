@@ -267,26 +267,43 @@ export class PullRequestPanel {
         .when(s.mergeable === "CONFLICTING", (el) => el.child(div().text_size(12).text_color(t.ansi1).child("· Conflicts"))))
       .child(div().pt(6).text_size(14).font_semibold().text_color(t.foreground).child(s.title))
       .child(div().pt(4).text_size(11.5).text_color(t.dim).child(`${s.headRefName} → ${s.baseRefName}`))
-      .when(open, (el) => el.child(h_flex().pt(12).gap(6).flex_wrap()
-        .when(s.isDraft, (el) => el.child(this.button("pr-ready", this.busy === "Ready for review" ? "Marking ready…" : "Ready for review", (_e, cx) => this.act("Ready for review", (path) => gh(["pr", "ready", s.url], path), cx), t, true, busy)))
-        .child(this.button("pr-update", "Update branch", () => this.send(PROMPTS.updateBase(s)), t, s.mergeable === "CONFLICTING"))
-        .child(this.button("pr-autofix", shared("pr.autoFix")?.[c.s.id] ? "Auto-fix on ✓" : "Auto-fix", () => {
-          const all = { ...(shared("pr.autoFix") ?? {}) };
-          if (all[c.s.id]) delete all[c.s.id];
-          else all[c.s.id] = { handled: [], rounds: 0, kick: true };
-          setShared("pr.autoFix", all);
-          const status = { ...(shared("pr.autoFixStatus") ?? {}) };
-          delete status[c.s.id];
-          setShared("pr.autoFixStatus", status);
-        }, t))
-        .map((el) => {
-          const on = s.autoMerge || Boolean(shared("pr.mergeWhenReady")?.[c.s.id]);
-          if (!on && !["main", "master"].includes(s.baseRefName)) return el;
-          return el.child(this.button("pr-auto", on ? "Merge when ready ✓" : "Merge when ready", () => {
-            setShared("sessions.requests", [...(shared("sessions.requests") ?? []), { kind: "automerge", entry: { id: c.s.id, cwd: c.path, machine: c.s.machine ?? null, pr: { url: s.url, autoMergeRequest: s.autoMerge ? {} : null } }, on: !on, at: Date.now() }]);
-            run("sessions.requests");
-          }, t, false, busy));
-        })))
+      .child(h_flex().pt(12).gap(6).flex_wrap()
+        .when(open && s.isDraft, (el) => el.child(this.button("pr-ready", this.busy === "Ready for review" ? "Marking ready…" : "Ready for review", (_e, cx) => this.act("Ready for review", (path) => gh(["pr", "ready", s.url], path), cx), t, true, busy)))
+        .when(state === "closed", (el) => el.child(this.button("pr-reopen", this.busy === "Reopen" ? "Reopening…" : "Reopen", (_e, cx) => this.act("Reopen", (path) => gh(["pr", "reopen", s.url], path), cx), t, true, busy)))
+        .when(open, (el) => el.child(this.button("pr-update", "Update branch", () => this.send(PROMPTS.updateBase(s)), t, s.mergeable === "CONFLICTING")))
+        .child(this.button("pr-github", h_flex().gap(5).items_center().child("Open on GitHub").child(svg(ICON("external-link")).size(11)), () => exec("open", [s.url]), t)))
+      .when(open, (el) => {
+        const autoFix = Boolean(shared("pr.autoFix")?.[c.s.id]);
+        const autoMerge = s.autoMerge || Boolean(shared("pr.mergeWhenReady")?.[c.s.id]);
+        const autoSettle = !shared("sessions.noAutoSettle")?.[c.s.id];
+        const toggle = (id, label, hint, on, icon, onClick) => h_flex().id(id).h(28).px(8).gap(8).items_center().rounded(6).text_size(12).cursor_pointer().hover((st) => st.bg(t.hover))
+          .tooltip(hint)
+          .on_click((_e, cx) => { onClick(); cx.notify(); })
+          .child(svg(ICON(icon)).size(13).flex_none().text_color(on ? t.accent : t.muted))
+          .child(div().flex_1().truncate().text_color(t.foreground).child(label))
+          .child(div().flex_none().px(6).py(1).rounded(4).text_size(11).when(on, (el) => el.bg(t.selected).text_color(t.foreground)).when(!on, (el) => el.text_color(t.dim)).child(on ? "On" : "Off"));
+        return el.child(this.heading("Automatically", t))
+          .child(v_flex().gap(1)
+            .child(toggle("pr-autofix", "Fix", "Claude fixes failed checks, conflicts and review comments.", autoFix, "wrench", () => {
+              const all = { ...(shared("pr.autoFix") ?? {}) };
+              if (all[c.s.id]) delete all[c.s.id];
+              else all[c.s.id] = { handled: [], rounds: 0, kick: true };
+              setShared("pr.autoFix", all);
+              const status = { ...(shared("pr.autoFixStatus") ?? {}) };
+              delete status[c.s.id];
+              setShared("pr.autoFixStatus", status);
+            }))
+            .when(autoMerge || ["main", "master"].includes(s.baseRefName), (el) => el.child(toggle("pr-auto", "Merge", "Merge once it is approved and green, through the merge queue or GitHub auto-merge.", autoMerge, "git-merge-queue", () => {
+              setShared("sessions.requests", [...(shared("sessions.requests") ?? []), { kind: "automerge", entry: { id: c.s.id, cwd: c.path, machine: c.s.machine ?? null, pr: { url: s.url, autoMergeRequest: s.autoMerge ? {} : null } }, on: !autoMerge, at: Date.now() }]);
+              run("sessions.requests");
+            })))
+            .child(toggle("pr-autosettle", "Settle", "Settle the session when the pull request merges or closes.", autoSettle, "check-check", () => {
+              const all = { ...(shared("sessions.noAutoSettle") ?? {}) };
+              if (autoSettle) all[c.s.id] = true;
+              else delete all[c.s.id];
+              setShared("sessions.noAutoSettle", all);
+            })));
+      })
       .child(this.heading(`Checks${s.checks.length ? ` · ${failing.length ? `${failing.length} failing` : running.length ? `${running.length} running` : "all passed"}` : ""}`, t,
         failing.length > 1 ? h_flex().gap(2).child(this.small("checks-why", "Why?", () => this.send(PROMPTS.investigate(s, failing)), t)).child(this.small("checks-fix", "Fix all", () => this.send(PROMPTS.fix(s, failing)), t))
           .when(failedRuns.length > 0, (el) => el.child(this.small("checks-rerun", "Re-run all", (cx) => this.act("Re-run", async (path) => { for (const id of failedRuns) await gh(["run", "rerun", id, "--failed"], path); }, cx), t))) : null,
