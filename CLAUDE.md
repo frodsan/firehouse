@@ -23,7 +23,7 @@ The version is in `VERSION`, and the changes are in `CHANGELOG.md`. Both install
 - When a commit changes what a Firehouse user sees or does, bump the version in the same commit. Raise the minor number for a feature and the patch number for a fix. Internal changes, like refactors or RECIPE edits, need no bump.
 - Add an entry at the top of `CHANGELOG.md`: `## <version> · <date>`, then one short line for each change, written for the user. Start a fix with "Fix:".
 - Changes since the last bump can share one entry. Bump the version once per push, not once per commit.
-- Tag the release commit `v<version>` and push the tag.
+- Push, then tag the commit `v<version>`, push the tag and create a GitHub release named `<version>` with that version's changelog lines. The install prompt reads https://github.com/frodsan/firehouse/releases/latest, so users get a change only once it is in a release.
 
 ## Commit
 

@@ -36,10 +36,10 @@ The Pull request panel (`⌥⌘P`) shows the session's checks and reviews, and h
 Paste this into Claude Code:
 
 ```
-Read ~/.config/herdr-app/AGENTS.md, then add this layout: https://github.com/frodsan/firehouse
+Read ~/.config/herdr-app/AGENTS.md, then add this layout from its latest release: https://github.com/frodsan/firehouse/releases/latest
 ```
 
-Claude follows the steps in [RECIPE.md](RECIPE.md#add-firehouse). It copies the layout, mods, themes and Claude skills, and asks before it changes a key you use.
+Claude installs the newest release, not unreleased work on master. It follows the steps in [RECIPE.md](RECIPE.md#add-firehouse). It copies the layout, mods, themes and Claude skills, and asks before it changes a key you use.
 
 ## Update
 

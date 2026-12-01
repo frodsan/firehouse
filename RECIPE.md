@@ -16,7 +16,7 @@ Read Herdr's `AGENTS.md` and every file here before you write anything. Firehous
 
 If `~/.config/herdr-app/firehouse/VERSION` exists, Firehouse is already installed, and this is an update. Do not rename anything.
 
-- Compare that `VERSION` with `VERSION` here, and tell the person the `CHANGELOG.md` entries in between.
+- Use the files of the latest release, at https://github.com/frodsan/firehouse/releases/latest. Compare the installed `VERSION` with that release's `VERSION`, and tell the person the `CHANGELOG.md` entries in between.
 - Replace the files from steps 2 and 3 with the ones here. If they are links into a clone of this repo, run `git pull` and `dev/install.sh --sync` in the clone instead.
 - Keep the person's `settings.json`, `shared.json`, `data/` and their own changes to `keys.json`. Only add new Firehouse keys.
 - Then run step 5. Herdr shows the changes in a What's new dialog.
