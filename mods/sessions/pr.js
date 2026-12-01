@@ -422,10 +422,10 @@ export class PullRequestPanel {
           .on_click((_e, cx) => { cx.stop_propagation(); exec("open", [k.url]); })
           .child("GitHub").child(svg("mods/sessions/assets/external-link.svg").size(11))))
       .when(this.reply?.id === k.id, (el) => el.child(this.replyBox(k, t)));
-    // People and Bots: with bot threads, chips pick which ones show. People is the default.
+    // All, Humans and Bots: with bot threads, chips pick which ones show. All is the default.
     const bots = s.comments.filter((k) => k.bot);
-    const who = bots.length ? (this.commentWho ?? "people") : "all";
-    const shownComments = who === "bots" ? bots : who === "people" ? s.comments.filter((k) => !k.bot) : s.comments;
+    const who = bots.length ? (this.commentWho ?? "all") : "all";
+    const shownComments = who === "bots" ? bots : who === "humans" ? s.comments.filter((k) => !k.bot) : s.comments;
     const whoChip = (id, label, count) => {
       const on = who === id;
       return h_flex().id(`who-${id}`).px(8).py(2).gap(5).items_center().rounded(6).text_size(11.5).cursor_pointer()
@@ -493,8 +493,8 @@ export class PullRequestPanel {
       .children(checksOpen ? failing.map(checkRow) : [])
       .child(this.heading(`Comments · ${s.comments.length} unresolved`, t, shownComments.length > 1 ? h_flex().gap(2).child(this.small("comments-ask", "Ask Claude", () => this.send(PROMPTS.opinion(s, shownComments)), t)).child(this.small("comments-address", "Fix all with Claude", () => this.send(PROMPTS.address(s, shownComments)), t)) : null))
       .when(!s.comments.length, (el) => el.child(div().text_size(12).text_color(t.dim).child("No unresolved comments.")))
-      .when(bots.length > 0, (el) => el.child(h_flex().gap(4).pb(8).child(whoChip("people", "People", s.comments.length - bots.length)).child(whoChip("bots", "Bots", bots.length))))
-      .when(s.comments.length > 0 && !shownComments.length, (el) => el.child(div().text_size(12).text_color(t.dim).child(who === "bots" ? "No comments from bots." : "No comments from people.")))
+      .when(bots.length > 0, (el) => el.child(h_flex().gap(4).pb(8).child(whoChip("all", "All", s.comments.length)).child(whoChip("humans", "Humans", s.comments.length - bots.length)).child(whoChip("bots", "Bots", bots.length))))
+      .when(s.comments.length > 0 && !shownComments.length, (el) => el.child(div().text_size(12).text_color(t.dim).child(who === "bots" ? "No comments from bots." : "No comments from humans.")))
       .children(shownComments.map(comment))
       .child(div().pt(14).text_size(11).text_color(t.dim).child(`Updated ${ago(new Date(entry.fetchedAt).toISOString())} ago`)));
   }
