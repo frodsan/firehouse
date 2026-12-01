@@ -1,6 +1,6 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, TextView, TextareaState, Textarea } from "gpui-base";
-import { exec, run, notify, theme, shared, setShared, props, openOverlay, closeOverlay, settings, readTextFile, writeTextFile, appHome } from "herdr";
+import { exec, run, notify, theme, shared, setShared, props, openOverlay, closeOverlay, settings } from "herdr";
 
 const ICON = (name) => `mods/reviews/assets/${name}.svg`;
 const SICON = (name) => `mods/sessions/assets/${name}.svg`;

@@ -2178,10 +2178,6 @@ export default class Sessions extends View {
         .child(svg("mods/workspace-chrome/x.svg").size(11))))];
   }
 
-  initMenu(_cx) {
-    this.menuItems = [];
-  }
-
   initSnooze(cx) {
     this.customOpen = false;
     this.snoozeInput = InputState.new({ value: "", placeholder: "e.g. 2h or fri 10:00" });
