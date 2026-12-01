@@ -7,7 +7,7 @@ A Herdr layout for running many Claude Code sessions on git repos at once. The l
 Read Herdr's `AGENTS.md` and every file here before you write anything. Firehouse is a layout folder plus Claude skills, so it needs more than the general steps in `AGENTS.md`, which copy only `layouts/` and `mods/`.
 
 1. Tell the person what Firehouse does outside its folders. The mods run `gh`, `git`, `wt`, `claude`, `lazygit` and `nvim`, and `jq` when it is installed. They reach GitHub through `gh`, read `~/.claude/projects` for chat titles and conversations, and write `appearance` and `sounds` in `~/.config/herdr-app/settings.json`.
-2. Copy these into `~/.config/herdr-app` at the same paths: `layouts/Firehouse.json`, the six folders in `mods/`, `themes/firehouse.json`, `themes/firehouse-light.json` and the `firehouse/` folder with `VERSION` and `CHANGELOG.md`.
+2. Copy these into `~/.config/herdr-app` at the same paths: `layouts/Firehouse.json`, the six folders in `mods/`, `themes/firehouse.json`, `themes/firehouse-light.json`. Copy `VERSION` and `CHANGELOG.md` into `~/.config/herdr-app/firehouse/`.
 3. Copy `skills/firehouse` to `~/.claude/skills/firehouse`. Auto-fix, the update-branch button and spin-offs need it.
 4. Merge `keys.json` into the person's, as `AGENTS.md` says. Firehouse replaces three Herdr keys: `⌘N`, `⌘,` and `⇧⌘/`. Ask before you replace those, or any key the person already uses.
 5. Run `herdr-app check` on each mod, then `layout.switch {name: "Firehouse"}`. The welcome dialog lists any missing tools.
@@ -16,7 +16,7 @@ Read Herdr's `AGENTS.md` and every file here before you write anything. Firehous
 
 If `~/.config/herdr-app/firehouse/VERSION` exists, Firehouse is already installed, and this is an update. Do not rename anything.
 
-- Compare that `VERSION` with `firehouse/VERSION` here, and tell the person the `firehouse/CHANGELOG.md` entries in between.
+- Compare that `VERSION` with `VERSION` here, and tell the person the `CHANGELOG.md` entries in between.
 - Replace the files from steps 2 and 3 with the ones here. If they are links into a clone of this repo, run `git pull` and `./install.sh --sync` in the clone instead.
 - Keep the person's `settings.json`, `shared.json`, `data/` and their own changes to `keys.json`. Only add new Firehouse keys.
 - Then run step 5. Herdr shows the changes in a What's new dialog.
@@ -122,7 +122,7 @@ Themes `themes/firehouse.json` for dark mode and `themes/firehouse-light.json` f
 
 Mods:
 
-- `sessions`. With no props it is the list and owns all background work. Its roles are `header`, `bar`, `pr`, `composer`, `menu` and `welcome`. The welcome dialog opens on the first start and with `herdr-app do sessions.welcome`. `firehouse/VERSION` and `firehouse/CHANGELOG.md` are linked into `~/.config/herdr-app/firehouse`. When VERSION is newer than the shared key `firehouse.seenVersion`, the list opens a What's new dialog with the newer changelog entries. A first start only saves the version. `sessions.whats-new` and the What's new link in Firehouse settings show the whole changelog. Its Set up card has the branch prefix, an Appearance choice of Dark, Light or Match system that writes `appearance` in settings.json, and the tool checks. The header is the only copy that takes `sessions.*` commands. It forwards the rest to the list through the shared key `sessions.forward`. Code is split into `main.js`, `bar.js` for the tab bar, `pr.js` for the panel and `config.js` for the settings defaults. Icons are in `assets/`.
+- `sessions`. With no props it is the list and owns all background work. Its roles are `header`, `bar`, `pr`, `composer`, `menu` and `welcome`. The welcome dialog opens on the first start and with `herdr-app do sessions.welcome`. `VERSION` and `CHANGELOG.md` install into `~/.config/herdr-app/firehouse`. When VERSION is newer than the shared key `firehouse.seenVersion`, the list opens a What's new dialog with the newer changelog entries. A first start only saves the version. `sessions.whats-new` and the What's new link in Firehouse settings show the whole changelog. Its Set up card has the branch prefix, an Appearance choice of Dark, Light or Match system that writes `appearance` in settings.json, and the tool checks. The header is the only copy that takes `sessions.*` commands. It forwards the rest to the list through the shared key `sessions.forward`. Code is split into `main.js`, `bar.js` for the tab bar, `pr.js` for the panel and `config.js` for the settings defaults. Icons are in `assets/`.
 - `chats`. With no props it draws the list. With `watch` it links new chat spaces, names them, closes exited chats, moves old archived chats to the Trash and handles `chats.new`.
 - `custom-commands`. With no props it publishes the palette entries into a generated mod, `mods/custom-commands-local`. With `editor` it is the editor dialog.
 - `firehouse-settings`. The Firehouse settings dialog. It holds its own copy of the defaults and writes the shared key `firehouse.settings`. Each duration setting has chips and a field that takes `1m`, `12h`, `3d` or `5d1m`, saved in the setting's own unit, days or minutes, as a fraction when needed. Its last group, GitHub API, runs `gh api rate_limit` when it opens and every 10 seconds, and shows the GraphQL, REST and search limits with bars and reset times.

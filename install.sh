@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 
 # Installs Firehouse from this clone into Herdr and Claude Code.
-# It links the layout, themes, keys and firehouse folder into ~/.config/herdr-app,
-# copies the mods, because Herdr reloads copied mods but not linked ones,
-# and links the Claude skills into ~/.claude/skills/firehouse.
+# It links the layout, themes and keys into ~/.config/herdr-app, and VERSION and CHANGELOG.md
+# into ~/.config/herdr-app/firehouse. It copies the mods, because Herdr reloads copied mods
+# but not linked ones, and links the Claude skills into ~/.claude/skills/firehouse.
 
 set -euo pipefail
 
@@ -18,14 +18,14 @@ LINKS=(
   themes/firehouse.json
   themes/firehouse-light.json
   keys.json
-  firehouse
 )
 
 usage() {
   echo "Usage: install.sh [--force] [--sync]"
   echo
-  echo "Links the Firehouse layout, themes, keys and firehouse folder into $HERDR,"
-  echo "copies the mods there and links the skills into $SKILLS."
+  echo "Links the Firehouse layout, themes and keys into $HERDR, and VERSION and"
+  echo "CHANGELOG.md into $HERDR/firehouse. Copies the mods there and links the skills"
+  echo "into $SKILLS."
   echo "An existing link is replaced. An existing file is left alone unless you pass"
   echo "--force or set FORCE=1, which moves it to <name>.bak first."
   echo "With --sync, it only copies the mods, for example after a git pull."
@@ -83,6 +83,11 @@ fi
 echo "==> Herdr"
 for file in "${LINKS[@]}"; do
   link "$ROOT/$file" "$HERDR/$file"
+done
+# Older installs linked the whole firehouse folder. Replace that link with a real folder.
+[[ -L "$HERDR/firehouse" ]] && rm "$HERDR/firehouse"
+for file in VERSION CHANGELOG.md; do
+  link "$ROOT/$file" "$HERDR/firehouse/$file"
 done
 sync_mods
 

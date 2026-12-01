@@ -667,7 +667,7 @@ const sidebarHidden = () => {
 
 const openWelcome = () => openOverlay({ mod: "sessions", kind: "dialog", width: 620, height: 700, props: { welcome: true } });
 
-// Firehouse version and changelog, copied or linked from the repo's firehouse folder into ~/.config/herdr-app/firehouse.
+// Firehouse version and changelog: the repo's VERSION and CHANGELOG.md, installed into ~/.config/herdr-app/firehouse.
 const FIREHOUSE_DIR = () => `${appHome()}/firehouse`;
 function newerVersion(a, b) {
   const pa = String(a).split(".").map(Number);
@@ -2360,7 +2360,7 @@ export default class Sessions extends View {
         .child(div().text_size(16).font_semibold().child(since ? `Firehouse updated to ${w?.version ?? "…"}` : `What's new in Firehouse`))
         .child(div().text_size(12.5).text_color(t.muted).child(since ? `Changes since ${since}.` : `You have ${w?.version ?? "…"}.`)))
       .child(v_flex().id("whats-new-body").flex_1().min_h(0).px(22).pb(16).overflow_y_scrollbar().text_size(12.5)
-        .child(!w ? div().text_color(t.dim).child("Loading…") : w.text ? TextView.markdown("whats-new-text", w.text).selectable(true) : div().text_color(t.dim).child("No changelog found. Copy the firehouse folder from the Firehouse repo into ~/.config/herdr-app.")))
+        .child(!w ? div().text_color(t.dim).child("Loading…") : w.text ? TextView.markdown("whats-new-text", w.text).selectable(true) : div().text_color(t.dim).child("No changelog found. Copy CHANGELOG.md from the Firehouse repo into ~/.config/herdr-app/firehouse.")))
       .child(h_flex().flex_none().px(22).py(14).border_t_1().border_color(t.border).items_center()
         .child(div().flex_1())
         .child(div().id("whats-new-done").px(14).py(5).rounded(7).text_size(12.5).bg(t.solid).text_color(t.solid_foreground).cursor_pointer().hover((st) => st.opacity(0.88)).on_click(close).child("Done")));

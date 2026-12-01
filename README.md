@@ -43,7 +43,7 @@ Claude follows the steps in [RECIPE.md](RECIPE.md#add-firehouse). It copies the 
 
 ## Update
 
-Paste the same prompt again. Claude sees the version you have, tells you what changed, and replaces the Firehouse files. It keeps your settings and your own keys. Your version is at the bottom of Firehouse settings, and [CHANGELOG.md](firehouse/CHANGELOG.md) lists what each version changed.
+Paste the same prompt again. Claude sees the version you have, tells you what changed, and replaces the Firehouse files. It keeps your settings and your own keys. Your version is at the bottom of Firehouse settings, and [CHANGELOG.md](CHANGELOG.md) lists what each version changed.
 
 ## Clone it instead
 
