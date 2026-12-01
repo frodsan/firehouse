@@ -1332,7 +1332,7 @@ export default class Reviews extends View {
     const hint = !details.hasRules && filter === "all" ? "This repo has no CODEOWNERS, so all files show." : files.length ? null
       : filter === "mine" ? "None of these files belong to you or your teams." : filter === "unresolved" ? "No unresolved comments." : null;
     const fileRow = (file) => {
-      const byDefault = !file.viewed && (filter === "unresolved" || file.mine || (!details.hasRules && details.files.length <= 20));
+      const byDefault = !file.viewed;
       const open = byDefault !== this.toggled.has(file.filename);
       return v_flex()
         .child(h_flex().id(`file-${file.filename}`).px(12).py(6).gap(8).items_center().text_size(12).cursor_pointer().hover((st) => st.bg(t.hover))
