@@ -5,7 +5,7 @@ Firehouse is my Herdr setup for running many Claude Code agents at once and gett
 ## Start a task in one keystroke
 
 - **New session.** `⇧⌘N` takes a prompt and starts Claude in its own worktree and branch, so tasks never wait on each other.
-- **Spin-offs.** The `firehouse:spin-off` skill turns a side task into a new session while the first one keeps going.
+- **Spin-offs.** Tell Claude "spin off a new session to fix the login bug", and it starts that task in its own session while the first one keeps going.
 
 ## See what needs you
 
