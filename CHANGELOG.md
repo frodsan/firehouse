@@ -1,6 +1,6 @@
 # Firehouse changelog
 
-Newest first. To update, paste the install prompt from the README into Claude Code again.
+Newest first. To update, paste an install prompt from the README into Claude Code again.
 
 ## Unreleased
 
