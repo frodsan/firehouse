@@ -12,7 +12,7 @@
     "cmd-shift-c": "sessions.chats",
     "cmd-shift-r": "sessions.reviews",
     "cmd-shift-,": "sessions.settings",
-    "cmd-alt-k": "sessions.dev",
+    "cmd-alt-,": "sessions.dev",
     "cmd-shift-h": "sessions.shortcuts"
   }
 }

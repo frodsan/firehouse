@@ -28,7 +28,7 @@ The Pull request panel (`⌥⌘P`) shows the session's checks and reviews, and h
 - **Reviews.** `⇧⌘R` lists the pull requests that ask for your review, with diffs, threads and Review changes inside Herdr.
 - **Custom commands.** Your own shell commands go in the command palette and stay on your machine.
 - **Settings.** `⇧⌘,` sets the branch prefix, settling, focus mode, snooze time, reviews and the model for text generation.
-- **Change it with Claude.** `⌥⌘K` opens Claude in the folder that holds your setup: this repo when you installed from a clone, or `~/.config/herdr-app`. It is a normal session in the sessions list.
+- **Change it with Claude.** `⌥⌘,` opens Claude in the folder that holds your setup: this repo when you installed from a clone, or `~/.config/herdr-app`. It is a normal session in the sessions list.
 - **Shortcuts.** `⇧⌘H` shows every shortcut.
 
 ## Install

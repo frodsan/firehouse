@@ -69,7 +69,7 @@ Type is Herdr's UI font. Sidebar rows are 13px, meta lines 11px to 12px.
 | `⇧⌘C` | Swaps the sessions list and the chats list. |
 | `⇧⌘R` | Swaps the sessions list and the reviews list. |
 | `⇧⌘,` | Firehouse settings. The gear in the header opens it too. |
-| `⌥⌘K` | Herdr config: Claude in the git repo that holds `layouts/Firehouse.json`, through its link, or in `~/.config/herdr-app` when there is none. It runs on the current branch, with no worktree. It shows as a normal session, and it selects a session already open in that folder instead of starting a new one. |
+| `⌥⌘,` | Herdr config: Claude in the git repo that holds `layouts/Firehouse.json`, through its link, or in `~/.config/herdr-app` when there is none. It runs on the current branch, with no worktree. It shows as a normal session, and it selects a session already open in that folder instead of starting a new one. |
 | `⇧⌘H` | Keyboard shortcuts dialog. |
 
 **New session.** Herdr fetches the default branch and creates a worktree with `wt switch <branch> --create`. Worktrunk runs its hooks, and Herdr starts Claude with the prompt and the model, effort and mode you picked. The dialog remembers the last choices. The branch is the settings prefix plus a slug that `claude -p` writes with the Text generation model and effort, Haiku at low effort by default, with a fallback from the prompt words.
@@ -118,7 +118,7 @@ root row
     reviews-view block: reviews {view: true}
 ```
 
-Themes `themes/firehouse-dark.json` for dark mode and `themes/firehouse-light.json` for light mode. The layout sets `"theme": { "light": "firehouse-light", "dark": "firehouse-dark" }`, so Herdr follows the system appearance or `appearance` in settings.json. The mods use theme color names only, so both themes recolor them. `keys.json` has only the Firehouse keys. None of them replaces a Herdr default. New session uses `⇧⌘N`, Herdr config `⌥⌘K` and Shortcuts `⇧⌘H`, because Herdr binds their old keys.
+Themes `themes/firehouse-dark.json` for dark mode and `themes/firehouse-light.json` for light mode. The layout sets `"theme": { "light": "firehouse-light", "dark": "firehouse-dark" }`, so Herdr follows the system appearance or `appearance` in settings.json. The mods use theme color names only, so both themes recolor them. `keys.json` has only the Firehouse keys. None of them replaces a Herdr default. New session uses `⇧⌘N`, Herdr config `⌥⌘,` and Shortcuts `⇧⌘H`, because Herdr binds their old keys.
 
 Mods:
 

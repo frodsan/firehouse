@@ -11,13 +11,13 @@ Three Firehouse keys move, so they no longer replace Herdr's own keys.
 | Action | Before | Now |
 |---|---|---|
 | New session | `⌘N` | `⇧⌘N` |
-| Claude on your Herdr config | `⌘,` | `⌥⌘K` |
+| Claude on your Herdr config | `⌘,` | `⌥⌘,` |
 | Shortcuts | `⇧⌘/` | `⇧⌘H` |
 
 - `⌘N`, `⌘,` and `⇧⌘/` do what Herdr does again: new space, Herdr settings and Herdr's keys.
 - `⌘M` minimizes the window again, and `⌘A` selects all in a terminal again.
 - Installing Firehouse adds its keys to yours and leaves your other keys alone.
-- Herdr config is now a normal session in the sessions list, and `⌥⌘K` selects it. The pinned row in the chats list is gone. When a session already runs in your config folder, `⌥⌘K` selects that one.
+- Herdr config is now a normal session in the sessions list, and `⌥⌘,` selects it. The pinned row in the chats list is gone. When a session already runs in your config folder, `⌥⌘,` selects that one.
 
 ### Features
 
