@@ -2331,6 +2331,10 @@ export default class Sessions extends View {
       }
     }
     if (!link && c.where === "pr") c.where = "worktree";
+    // Model, Effort and Mode fold under one Claude row, which names the current choice. Folded by default.
+    const agentOpen = localStorage.getItem("composer.agentOpen") === "1";
+    const labelOf = (list, value) => list.find(([v]) => v === value)?.[1] ?? String(value);
+    const agentSummary = [labelOf(MODELS, c.model), c.effort ? `${labelOf(EFFORTS, c.effort)} effort` : "Default effort", labelOf(MODES, c.mode)].join(" · ");
     return v_flex().id("composer").size_full().min_h(0).p(22).gap(14).bg(t.popover).text_color(t.foreground)
       .key_context("SessionComposer")
       .on_action("composer_start", (_e, cx) => this.startSession(cx))
@@ -2355,9 +2359,14 @@ export default class Sessions extends View {
           .child(svg(ICON(c.focus ? "bulb-fill" : "bulb")).size(13).text_color(c.focus ? t.working : t.dim))
           .child("Add to focus mode")]))
       .child(div().flex_none().my(2).h(1).bg(t.border))
-      .child(row("Model", MODELS.map(([value, label]) => choice(`model-${value ?? "default"}`, label, c.model === value, () => { c.model = value; }))))
-      .child(row("Effort", EFFORTS.map(([value, label]) => choice(`effort-${value ?? "default"}`, label, c.effort === value, () => { c.effort = value; }))))
-      .child(row("Mode", MODES.map(([value, label]) => choice(`mode-${value}`, label, c.mode === value, () => { c.mode = value; }))))
+      .child(h_flex().id("composer-agent").gap(10).items_center().cursor_pointer()
+        .on_click((_e, cx) => { localStorage.setItem("composer.agentOpen", agentOpen ? "0" : "1"); cx.notify(); })
+        .child(h_flex().w(70).flex_none().gap(5).items_center().text_size(11.5).text_color(t.dim).child(agentOpen ? "▾" : "▸").child("Claude"))
+        .child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(t.muted).hover((st) => st.text_color(t.foreground)).child(agentSummary)))
+      .when(agentOpen, (el) => el
+        .child(row("Model", MODELS.map(([value, label]) => choice(`model-${value ?? "default"}`, label, c.model === value, () => { c.model = value; }))))
+        .child(row("Effort", EFFORTS.map(([value, label]) => choice(`effort-${value ?? "default"}`, label, c.effort === value, () => { c.effort = value; }))))
+        .child(row("Mode", MODES.map(([value, label]) => choice(`mode-${value}`, label, c.mode === value, () => { c.mode = value; })))))
       .when(Boolean(c.launched?.length), (el) => el.child(v_flex().gap(2).flex_none()
         .child(div().text_size(11.5).text_color(t.dim).child(`Started ${c.launched.length} in the background`))
         .children(c.launched.slice(-4).map((l, i) => h_flex().gap(6).text_size(11.5).text_color(t.muted)

@@ -6,6 +6,12 @@ To update to the latest release, paste this into Claude Code:
 Read ~/.config/herdr-app/AGENTS.md, then add this layout from its latest release: https://github.com/frodsan/firehouse/releases/latest
 ```
 
+## Unreleased
+
+### Enhancements
+
+- The new session dialog folds the model, effort and mode under one Claude row, which shows the current choice.
+
 ## 0.1.0 · 2026-12-01
 
 ### Breaking changes
