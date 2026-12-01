@@ -24,6 +24,7 @@ Read ~/.config/herdr-app/AGENTS.md, then add this layout from its latest release
 
 ### Enhancements
 
+- Review comments in the pull request panel have one Send to Claude button instead of Ask Claude and Fix with Claude. Claude fixes what it agrees with and asks about the rest.
 - The pull request panel shows checks only while some fail or run, and folds Automatically, with its heading naming the switches that are on.
 - In the pull request panel, you can read and reply to review threads, and filter them by humans or bots.
 - Review comments in the pull request panel show as formatted Markdown, with compact suggestions and reactions you can add.
