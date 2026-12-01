@@ -24,14 +24,9 @@ Read ~/.config/herdr-app/AGENTS.md, then add this layout from its latest release
 
 ### Enhancements
 
-- Review comments in the pull request panel have one Send to Claude button instead of Ask Claude and Fix with Claude. Claude fixes what it agrees with and asks about the rest.
-- The pull request panel shows checks only while some fail or run, and folds Automatically, with its heading naming the switches that are on.
-- In the pull request panel, you can read and reply to review threads, and filter them by humans or bots.
-- Review comments in the pull request panel show as formatted Markdown, with compact suggestions and reactions you can add.
-- The pull request panel has Reopen and GitHub buttons, and its automatic actions are On and Off switches, as in the right-click menu.
-- The pull request panel has Re-run all for failed checks.
-- Right-click a session to mark its draft pull request ready for review, or to reopen a closed one.
-- In a review, All and Unresolved comments open every file that is not marked Viewed, so you no longer open them one by one.
+- Revamped pull request panel: read, reply to and react on review threads, send comments to Claude in one click, and see only failing checks, with Re-run all.
+- The right-click menu on a session can mark a draft pull request ready for review, or reopen a closed one.
+- In a review, All opens every file you have not marked Viewed.
 - Firehouse settings shows when a new release is out.
 - The welcome dialog can install the Firehouse skills, or refresh them, with one click.
 - The command palette has Welcome to Firehouse and What's new in Firehouse.
