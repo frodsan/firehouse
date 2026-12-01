@@ -2,9 +2,11 @@
 
 # For working on Firehouse: installs it from this clone into Herdr and Claude Code.
 # People who only use Firehouse install it with the Claude prompt in the README.
-# It links the layout, themes and keys into ~/.config/herdr-app, and VERSION and CHANGELOG.md
+# It links the layout and themes into ~/.config/herdr-app, and VERSION and CHANGELOG.md
 # into ~/.config/herdr-app/firehouse. It copies the mods, because Herdr reloads copied mods
 # but not linked ones, and links the Claude skills into ~/.claude/skills/firehouse.
+# It merges the Firehouse keys into your keys.json, because Herdr reads that file as the whole
+# key map: a link to the Firehouse keys alone would drop the Herdr defaults.
 
 set -euo pipefail
 
@@ -18,18 +20,17 @@ LINKS=(
   layouts/Firehouse.json
   themes/firehouse-dark.json
   themes/firehouse-light.json
-  keys.json
 )
 
 usage() {
   echo "Usage: dev/install.sh [--force] [--sync]"
   echo
-  echo "Links the Firehouse layout, themes and keys into $HERDR, and VERSION and"
+  echo "Links the Firehouse layout and themes into $HERDR, and VERSION and"
   echo "CHANGELOG.md into $HERDR/firehouse. Copies the mods there and links the skills"
-  echo "into $SKILLS."
+  echo "into $SKILLS. Merges the Firehouse keys into $HERDR/keys.json."
   echo "An existing link is replaced. An existing file is left alone unless you pass"
   echo "--force or set FORCE=1, which moves it to <name>.bak first."
-  echo "With --sync, it only copies the mods, for example after a git pull."
+  echo "With --sync, it only copies the mods and merges the keys, for example after a git pull."
 }
 
 for arg in "$@"; do
@@ -76,8 +77,35 @@ sync_mods() {
   done
 }
 
+# Adds the Firehouse keys to the person's keys.json and keeps every other key. It first removes
+# the sessions.* bindings, so a Firehouse key that moved does not stay on its old key too.
+merge_keys() {
+  echo "==> Keys"
+  local target="$HERDR/keys.json" shown="${HERDR/#$HOME/~}/keys.json"
+  if [[ -L "$target" ]]; then
+    echo "  skipped  $shown is a link. Replace it with a copy of your keys, then run this again."
+    return
+  fi
+  if [[ ! -f "$target" ]]; then
+    echo "  skipped  $shown does not exist. Open Herdr once so it writes its keys, then run this again."
+    return
+  fi
+  local merged
+  merged="$(jq -s '
+    (.[0] | map_values(with_entries(select((.value | type) != "string" or (.value | startswith("sessions.") | not)))))
+    * .[1]' "$target" "$ROOT/keys.json")"
+  if [[ "$merged" == "$(jq . "$target")" ]]; then
+    echo "  ok       $shown"
+    return
+  fi
+  printf '%s\n' "$merged" > "$target.tmp"
+  mv "$target.tmp" "$target"
+  echo "  merged   $shown"
+}
+
 if [[ "$SYNC_ONLY" -eq 1 ]]; then
   sync_mods
+  merge_keys
   exit
 fi
 
@@ -91,6 +119,7 @@ for file in VERSION CHANGELOG.md; do
   link "$ROOT/$file" "$HERDR/firehouse/$file"
 done
 sync_mods
+merge_keys
 
 echo "==> Claude skills"
 link "$ROOT/skills/firehouse" "$SKILLS"

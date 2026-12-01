@@ -9,7 +9,7 @@ Read Herdr's `AGENTS.md` and every file here before you write anything. Firehous
 1. Tell the person what Firehouse does outside its folders. The mods run `gh`, `git`, `wt`, `claude`, `lazygit` and `nvim`, and `jq` when it is installed. They reach GitHub through `gh`, read `~/.claude/projects` for chat titles and conversations, and write `appearance` and `sounds` in `~/.config/herdr-app/settings.json`.
 2. Copy these into `~/.config/herdr-app` at the same paths: `layouts/Firehouse.json`, the six folders in `mods/`, `themes/firehouse-dark.json`, `themes/firehouse-light.json`. Copy `VERSION` and `CHANGELOG.md` into `~/.config/herdr-app/firehouse/`.
 3. Copy `skills/firehouse` to `~/.claude/skills/firehouse`. Auto-fix, the update-branch button and spin-offs need it.
-4. Merge `keys.json` into the person's, as `AGENTS.md` says. Firehouse adds keys only and keeps every Herdr default key. Its own keys use `⌥⌘`, except `⌘↑` and `⌘↓`. Ask before you replace a key the person bound themselves.
+4. Merge `keys.json` into the person's `~/.config/herdr-app/keys.json`, as `AGENTS.md` says. It has only the Firehouse keys, and none of them is a Herdr default, so add them and keep every other key. Never copy it over the person's file, because Herdr reads that file as the whole key map. Ask before you replace a key the person bound themselves.
 5. Run `herdr-app check` on each mod, then `layout.switch {name: "Firehouse"}`. The welcome dialog lists any missing tools.
 
 ### Update
@@ -118,7 +118,7 @@ root row
     reviews-view block: reviews {view: true}
 ```
 
-Themes `themes/firehouse-dark.json` for dark mode and `themes/firehouse-light.json` for light mode. The layout sets `"theme": { "light": "firehouse-light", "dark": "firehouse-dark" }`, so Herdr follows the system appearance or `appearance` in settings.json. The mods use theme color names only, so both themes recolor them. Shortcuts `keys.json`.
+Themes `themes/firehouse-dark.json` for dark mode and `themes/firehouse-light.json` for light mode. The layout sets `"theme": { "light": "firehouse-light", "dark": "firehouse-dark" }`, so Herdr follows the system appearance or `appearance` in settings.json. The mods use theme color names only, so both themes recolor them. `keys.json` has only the Firehouse keys. They use `⌥⌘`, except `⌘↑` and `⌘↓`, so they never replace a Herdr default.
 
 Mods:
 
