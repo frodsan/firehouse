@@ -6,14 +6,9 @@ Newest first. To update, paste an install prompt from the README into Claude Cod
 
 ### Breaking changes
 
-Three Firehouse keys move, so they no longer replace Herdr's own keys.
-
-| Action | Before | Now |
-|---|---|---|
-| New session | `⌘N` | `⇧⌘N` |
-| Claude on your Herdr config | `⌘,` | `⌥⌘,` |
-| Shortcuts | `⇧⌘/` | `⇧⌘H` |
-
+- New session moves from `⌘N` to `⇧⌘N`.
+- Claude on your Herdr config moves from `⌘,` to `⌥⌘,`.
+- Shortcuts moves from `⇧⌘/` to `⇧⌘H`.
 - `⌘N`, `⌘,` and `⇧⌘/` do what Herdr does again: new space, Herdr settings and Herdr's keys.
 - `⌘M` minimizes the window again, and `⌘A` selects all in a terminal again.
 - Installing Firehouse adds its keys to yours and leaves your other keys alone.
