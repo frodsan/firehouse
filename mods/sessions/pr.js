@@ -389,7 +389,9 @@ export class PullRequestPanel {
     const checksOpen = localStorage.getItem("checks.open") !== "0";
     const checkRow = (k, i) => h_flex().id(`check-${i}`).py(4).gap(8).items_center().text_size(12)
       .child(div().size(7).rounded(4).flex_none().bg(k.state === "failed" ? t.ansi1 : k.state === "running" ? t.working : t.done).when(k.state === "running", (el) => el.loop("opacity", { from: 0.35, to: 1, period: 1200 })))
-      .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).cursor_pointer().on_click(() => k.url && exec("open", [k.url])).child(`${k.workflow ? `${k.workflow} / ` : ""}${k.name}`))
+      .child(div().id(`check-name-${i}`).flex_1().min_w(0).truncate().text_color(t.foreground)
+        .when(Boolean(k.url), (el) => el.cursor_pointer().hover((st) => st.underline().text_color(t.accent)).tooltip("Open the log on GitHub").on_click(() => exec("open", [k.url])))
+        .child(`${k.workflow ? `${k.workflow} / ` : ""}${k.name}`))
       .when(k.state === "failed", (el) => el
         .child(this.small(`check-why-${i}`, "Why?", () => this.send(PROMPTS.investigate(s, [k])), t))
         .child(this.small(`check-fix-${i}`, "Fix", () => this.send(PROMPTS.fix(s, [k])), t))
