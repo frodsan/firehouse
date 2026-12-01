@@ -25,6 +25,10 @@ Firehouse keys now use `⌥⌘`, so they no longer replace Herdr's own keys.
 - `⌘M` minimizes the window again, and `⌘A` selects all in a terminal again.
 - Installing Firehouse adds its keys to yours and leaves your other keys alone.
 
+### Features
+
+- Herdr config, the Claude session on your setup, is now pinned at the top of the chats list with a gear icon. It no longer shows in the sessions list.
+
 ### Bug fixes
 
 - The new session dialog no longer lists the chats folder, "workspace".

@@ -11,8 +11,10 @@ const PR_FRESH_MS = 5000;
 const CHATS_DIR = () => `${appHome()}/data/chats`;
 const CHATS_CWD = () => `${CHATS_DIR()}/workspace`;
 const isChatSpace = (s) => s.folder === CHATS_CWD() || Object.values(map("chats.space")).includes(s.id);
+const isDevSpace = (s) => Boolean(s.id) && s.id === shared("sessions.dev");
 // Chats and older Firehouse spaces run in folders under data/. They are not repos, so session lists skip them.
-const isSideSpace = (s) => isChatSpace(s) || String(s.folder ?? "").startsWith(`${appHome()}/data/`);
+// The Herdr config session shows in the chats list instead, so session lists skip it too.
+const isSideSpace = (s) => isChatSpace(s) || isDevSpace(s) || String(s.folder ?? "").startsWith(`${appHome()}/data/`);
 const reviewsWaiting = () => {
   const settled = map("reviews.settled");
   const snoozed = map("reviews.snoozed");
@@ -1544,12 +1546,14 @@ export default class Sessions extends View {
     const existing = spaces().find((space) => space.id === shared("sessions.dev") && space.folder === folder);
     if (existing) {
       if (this.activeView() !== "work") this.showView("work");
+      this.setChatsMode(true);
       run("space.select", { id: existing.id });
       this.openNewClaude(existing);
       return;
     }
     setShared("sessions.pending", [...(shared("sessions.pending") ?? []), { name: "Herdr config", dev: true, at: Date.now() }]);
     if (this.activeView() !== "work") this.showView("work");
+    this.setChatsMode(true);
     run("space.new", { name: "Herdr config", folder, argv: [CLAUDE] });
   }
 
@@ -1569,7 +1573,7 @@ export default class Sessions extends View {
   async resumeAfterBoot() {
     if (!(await firstStartSinceBoot("sessions.bootResumed"))) return;
     const ps = panes();
-    for (const s of spaces().filter((sp) => !isSideSpace(sp))) {
+    for (const s of spaces().filter((sp) => !isSideSpace(sp) || isDevSpace(sp))) {
       if (claudePane(s, ps)) continue;
       const shell = s.tabs.map((tab) => ps.filter((p) => p.tab === tab.id)).find((own) => own.length === 1 && own[0].terminal && own[0].program?.key === "shell")?.[0];
       if (!shell) continue;
@@ -1800,8 +1804,7 @@ export default class Sessions extends View {
           .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
           .on_click((_e, cx) => { cx.stop_propagation(); star(s.id, !starred); cx.notify(); })
           .child(svg(ICON(starred ? "bulb-fill" : "bulb")).size(13)),
-      ))
-      .when(s.id === shared("sessions.dev"), (el) => el.child(div().flex_none().px(5).py(1).rounded(4).bg(t.raised).text_size(10.5).text_color(t.dim).tooltip(`${withKey("Claude on your Herdr config", "sessions.dev")}. Never shown in focus mode.`).child("config")));
+      ));
   }
 
   sectionHeader(section, rows, folderKey, t) {
