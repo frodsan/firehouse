@@ -24,6 +24,7 @@ Read ~/.config/herdr-app/AGENTS.md, then add this layout from its latest release
 
 ### Features
 
+- When a new Firehouse release is out, the settings gear shows a dot. Firehouse settings shows the release, and its dialog lists what changed. Update opens Claude to install it, and Skip this version hides the dot until the next release. Update Firehouse in the command palette checks right away.
 - The welcome dialog can install the Firehouse skills, or refresh them, with one click.
 - The command palette has Welcome to Firehouse and What's new in Firehouse.
 - Archiving a chat no longer asks first. You can still open the chat from Archived.

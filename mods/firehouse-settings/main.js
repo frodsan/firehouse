@@ -5,6 +5,18 @@ import { theme, shared, setShared, props, closeOverlay, exec, readTextFile, appH
 const DEFAULTS = { settledDays: 7, archivedDays: 7, branchPrefix: "", autoSettle: true, focusMute: false, focusWorking: true, tomorrowHour: 9, mergeFromHour: 8, mergeToHour: 17, autoToasts: false, reviewsRefreshMinutes: 5, reviewsKeepDays: 1, reviewsDiffLayout: "split", quickModel: "haiku", quickEffort: "low" };
 const conf = () => ({ ...DEFAULTS, ...(shared("firehouse.settings") ?? {}) });
 const setConf = (change) => setShared("firehouse.settings", { ...(shared("firehouse.settings") ?? {}), ...change });
+// A newer Firehouse release, from the keys the sessions mod saves.
+function newerVersion(a, b) {
+  const pa = String(a).split(".").map(Number);
+  const pb = String(b).split(".").map(Number);
+  for (let i = 0; i < 3; i++) if ((pa[i] ?? 0) !== (pb[i] ?? 0)) return (pa[i] ?? 0) > (pb[i] ?? 0);
+  return false;
+}
+function updateVersion() {
+  const latest = shared("firehouse.latest")?.version;
+  const installed = shared("firehouse.seenVersion");
+  return latest && installed && newerVersion(latest, installed) ? latest : null;
+}
 const SETTLED_DAYS = [1, 3, 7];
 const REFRESH_MINUTES = [5, 10, 30, 60];
 const KEEP_DAYS = [1, 3, 7];
@@ -149,6 +161,7 @@ export default class Settings extends View {
   render() {
     const t = theme();
     const c = conf();
+    const update = updateVersion();
     const choice = (id, label, on, onClick) => div().id(id).px(10).py(5).rounded(7).text_size(12.5).cursor_pointer()
       .when(on, (el) => el.bg(t.selected).text_color(t.foreground)).when(!on, (el) => el.text_color(t.muted).hover((st) => st.bg(t.hover).text_color(t.foreground)))
       .on_click((_e, cx) => { onClick(cx); cx.notify(); }).child(label);
@@ -167,6 +180,13 @@ export default class Settings extends View {
       .on_key_down((e, cx) => { if (e.key === "escape") { closeOverlay(props().overlay); cx.stop_propagation(); } })
       .child(h_flex().flex_none().px(22).pt(22).pb(12).items_center().child(div().flex_1().text_size(16).font_semibold().child("Firehouse settings")).child(div().text_size(11).text_color(t.dim).child("Esc")))
       .child(v_flex().id("settings-body").flex_1().min_h(0).px(22).pb(22).gap(20).overflow_y_scrollbar()
+        .when(Boolean(update), (el) => el.child(h_flex().gap(10).p(14).rounded(10).border_1().border_color(t.accent).bg(t.background).items_center()
+          .child(v_flex().flex_1().min_w(0).gap(2)
+            .child(div().text_size(12.5).font_medium().child(`Firehouse ${update} is available`))
+            .child(div().text_size(11.5).text_color(t.dim).child(`You have ${shared("firehouse.seenVersion")}.`)))
+          .child(div().id("settings-update").flex_none().px(12).py(5).rounded(7).text_size(12.5).bg(t.solid).text_color(t.solid_foreground).cursor_pointer().hover((st) => st.opacity(0.88))
+            .on_click(() => { closeOverlay(props().overlay); run("sessions.update"); })
+            .child("See what's new"))))
         .child(group("Chats",
           row("Keep archived chats for", "After that, an archived chat's conversation moves to the Trash.", this.spanControl("archivedDays", days, choice, t))))
         .child(group("New sessions",

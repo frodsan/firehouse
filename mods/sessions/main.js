@@ -693,7 +693,37 @@ async function readFirehouse() {
   return { version, changelog };
 }
 // since: show the entries newer than this version, or all of them when null.
-const openWhatsNew = (since = null) => openOverlay({ mod: "sessions", kind: "dialog", width: 560, height: 520, props: { whatsNew: { since } } });
+// update: a newer release; the dialog then reads that release's changelog and offers to update.
+const openWhatsNew = (since = null, update = null) => openOverlay({ mod: "sessions", kind: "dialog", width: 560, height: 520, props: { whatsNew: { since, update } } });
+
+// Updates. The list asks GitHub for the latest release twice a day and saves it in firehouse.latest.
+// firehouse.seenVersion is the installed version once the list has started.
+const UPDATE_CHECK_MS = 12 * 3600000;
+const UPDATE_PROMPT = "Read ~/.config/herdr-app/AGENTS.md, then add this layout from its latest release: https://github.com/frodsan/firehouse/releases/latest";
+function updateVersion() {
+  const latest = shared("firehouse.latest")?.version;
+  const installed = shared("firehouse.seenVersion");
+  return latest && installed && newerVersion(latest, installed) ? latest : null;
+}
+// The gear shows a dot until the person updates or skips this version.
+const updateDot = () => Boolean(updateVersion()) && shared("firehouse.updateSkipped") !== updateVersion();
+async function checkUpdate() {
+  const r = await exec("curl", ["-fsSL", "-H", "Accept: application/vnd.github+json", "https://api.github.com/repos/frodsan/firehouse/releases/latest"]).catch(() => null);
+  if (r?.code !== 0) return null;
+  let version = null;
+  try { version = String(JSON.parse(r.stdout).tag_name ?? "").replace(/^v/, "") || null; } catch { return null; }
+  if (version) setShared("firehouse.latest", { version, at: Date.now() });
+  return version;
+}
+// The git repo that holds the Firehouse layout, through its link, or the Herdr folder itself.
+async function configFolder() {
+  const r = await exec("sh", ["-c", 'cd "$(dirname "$(readlink -f "$1")")" 2>/dev/null && git rev-parse --show-toplevel', "sh", `${appHome()}/layouts/Firehouse.json`]).catch(() => null);
+  return r?.code === 0 && r.stdout.trim() ? r.stdout.trim() : appHome();
+}
+// Starts Claude with the install prompt, which updates an existing install.
+async function startUpdate() {
+  run("space.new", { name: "Update Firehouse", folder: await configFolder(), argv: [CLAUDE], task: UPDATE_PROMPT });
+}
 
 export default class Sessions extends View {
   init(_props, cx) {
@@ -751,6 +781,9 @@ export default class Sessions extends View {
       setShared("firehouse.seenVersion", version);
       if (seen && newerVersion(version, seen)) cx.timer.after(1500, () => openWhatsNew(seen));
     });
+    const updateDue = () => Date.now() - (shared("firehouse.latest")?.at ?? 0) > UPDATE_CHECK_MS;
+    cx.timer.after(10000, () => { if (updateDue()) checkUpdate(); });
+    cx.timer.every(3600000, () => { if (updateDue()) checkUpdate(); });
     this.refreshGit(cx);
     cx.timer.every(2000, (cx) => {
       if (conf().focusMute !== this.focusMute) { this.focusMute = conf().focusMute; syncSounds(); }
@@ -1117,6 +1150,7 @@ export default class Sessions extends View {
     if (command === "settings") return openSettings();
     if (command === "welcome") return openWelcome();
     if (command === "whats-new") return openWhatsNew();
+    if (command === "update") return cx.spawn(async () => this.openUpdate());
     if (command === "shortcuts") return openOverlay({ mod: "shortcuts", kind: "dialog", width: 880, height: 420 });
     const s = this.active();
     if (command === "next" || command === "prev") {
@@ -1543,15 +1577,9 @@ export default class Sessions extends View {
     }
   }
 
-  // The git repo that holds the Firehouse layout, through its link, or the Herdr folder itself.
-  async devFolder() {
-    const r = await exec("sh", ["-c", 'cd "$(dirname "$(readlink -f "$1")")" 2>/dev/null && git rev-parse --show-toplevel', "sh", `${appHome()}/layouts/Firehouse.json`]).catch(() => null);
-    return r?.code === 0 && r.stdout.trim() ? r.stdout.trim() : appHome();
-  }
-
   // Claude in the config folder, on its current branch. It reuses a session already open there.
   async openDev() {
-    const folder = await this.devFolder();
+    const folder = await configFolder();
     const there = spaces().filter((space) => space.folder === folder && !isSideSpace(space));
     const existing = there.find((space) => space.id === shared("sessions.dev")) ?? there[0];
     if (this.activeView() !== "work") this.showView("work");
@@ -2012,9 +2040,11 @@ export default class Sessions extends View {
           .when(count > 0, (el) => el.child(div().absolute().top(1).right(1).size(7).rounded(4).bg(t.accent)));
       }))
       .child(div().flex_1())
-      .child(div().id("settings-open").p(5).rounded(6).hover((st) => st.bg(t.hover).text_color(t.foreground)).tooltip(withKey("Firehouse settings", "sessions.settings"))
+      .child(div().id("settings-open").relative().p(5).rounded(6).hover((st) => st.bg(t.hover).text_color(t.foreground))
+        .tooltip(updateDot() ? `${withKey("Firehouse settings", "sessions.settings")}: Firehouse ${updateVersion()} is available` : withKey("Firehouse settings", "sessions.settings"))
         .on_click(() => openSettings())
-        .child(svg(ICON("settings")).size(14)));
+        .child(svg(ICON("settings")).size(14))
+        .when(updateDot(), (el) => el.child(div().absolute().top(1).right(1).size(7).rounded(4).bg(t.accent))));
   }
 
   workingList(rows, t) {
@@ -2364,10 +2394,22 @@ export default class Sessions extends View {
     });
   }
 
+  // With a known newer release, the update dialog. Otherwise ask GitHub, and say so when this is the latest.
+  async openUpdate() {
+    const latest = updateVersion() ?? (await checkUpdate().then(() => updateVersion()));
+    const installed = shared("firehouse.seenVersion");
+    if (latest) return openWhatsNew(installed, latest);
+    notify({ title: installed ? `Firehouse ${installed} is the latest version` : "Could not check for updates", level: installed ? "success" : "warning", timeout: 4000 });
+  }
+
   initWhatsNew(cx) {
     this.whatsNew = null;
     cx.spawn(async (cx) => {
-      const { version, changelog } = await readFirehouse();
+      const { update } = props().whatsNew;
+      const local = await readFirehouse();
+      const fetched = update ? await exec("curl", ["-fsSL", `https://raw.githubusercontent.com/frodsan/firehouse/v${update}/CHANGELOG.md`]).catch(() => null) : null;
+      const version = update ?? local.version;
+      const changelog = update ? (fetched?.code === 0 ? fetched.stdout : null) : local.changelog;
       const since = props().whatsNew.since;
       const sections = (changelog ?? "").split(/^(?=## )/m).filter((part) => part.startsWith("## "));
       const shown = sections.filter((part) => !since || newerVersion(part.slice(3).split(" ")[0], since));
@@ -2379,18 +2421,29 @@ export default class Sessions extends View {
   renderWhatsNew() {
     const t = theme();
     const close = () => closeOverlay(props().overlay);
-    const since = props().whatsNew.since;
+    const { since, update } = props().whatsNew;
     const w = this.whatsNew;
+    const button = (id, label, primary, onClick) => div().id(id).px(14).py(5).rounded(7).text_size(12.5).cursor_pointer()
+      .when(primary, (el) => el.bg(t.solid).text_color(t.solid_foreground).hover((st) => st.opacity(0.88)))
+      .when(!primary, (el) => el.text_color(t.muted).hover((st) => st.bg(t.hover).text_color(t.foreground)))
+      .on_click(onClick).child(label);
+    const title = update ? `Firehouse ${update} is available` : since ? `Firehouse updated to ${w?.version ?? "…"}` : "What's new in Firehouse";
+    const subtitle = update ? `You have ${since}. Update opens Claude to install it.` : since ? `Changes since ${since}.` : `You have ${w?.version ?? "…"}.`;
+    const missing = update ? "Could not read the changelog of this release from GitHub." : "No changelog found. Copy CHANGELOG.md from the Firehouse repo into ~/.config/herdr-app/firehouse.";
     return v_flex().id("sessions-whats-new").size_full().min_h(0).bg(t.popover).text_color(t.foreground)
       .on_key_down((e, cx) => { if (e.key === "escape") { close(); cx.stop_propagation(); } })
       .child(v_flex().flex_none().px(22).pt(22).pb(12).gap(4)
-        .child(div().text_size(16).font_semibold().child(since ? `Firehouse updated to ${w?.version ?? "…"}` : `What's new in Firehouse`))
-        .child(div().text_size(12.5).text_color(t.muted).child(since ? `Changes since ${since}.` : `You have ${w?.version ?? "…"}.`)))
+        .child(div().text_size(16).font_semibold().child(title))
+        .child(div().text_size(12.5).text_color(t.muted).child(subtitle)))
       .child(v_flex().id("whats-new-body").flex_1().min_h(0).px(22).pb(16).overflow_y_scrollbar().text_size(12.5)
-        .child(!w ? div().text_color(t.dim).child("Loading…") : w.text ? TextView.markdown("whats-new-text", w.text).selectable(true) : div().text_color(t.dim).child("No changelog found. Copy CHANGELOG.md from the Firehouse repo into ~/.config/herdr-app/firehouse.")))
-      .child(h_flex().flex_none().px(22).py(14).border_t_1().border_color(t.border).items_center()
+        .child(!w ? div().text_color(t.dim).child("Loading…") : w.text ? TextView.markdown("whats-new-text", w.text).selectable(true) : div().text_color(t.dim).child(missing)))
+      .child(h_flex().flex_none().px(22).py(14).gap(8).border_t_1().border_color(t.border).items_center()
+        .when(Boolean(update), (el) => el.child(button("whats-new-skip", "Skip this version", false, () => { setShared("firehouse.updateSkipped", update); close(); })))
         .child(div().flex_1())
-        .child(div().id("whats-new-done").px(14).py(5).rounded(7).text_size(12.5).bg(t.solid).text_color(t.solid_foreground).cursor_pointer().hover((st) => st.opacity(0.88)).on_click(close).child("Done")));
+        .when(Boolean(update), (el) => el
+          .child(button("whats-new-later", "Later", false, close))
+          .child(button("whats-new-update", "Update", true, () => { close(); startUpdate(); })))
+        .when(!update, (el) => el.child(button("whats-new-done", "Done", true, close))));
   }
 
   renderWelcome() {
