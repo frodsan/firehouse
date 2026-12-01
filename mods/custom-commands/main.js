@@ -2,16 +2,8 @@ import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { exec, shared, setShared, appHome, readTextFile, writeTextFile, checking, nextCommand, openOverlay, closeOverlay, props, theme } from "herdr";
 
-const OLD = () => shared("firehouse.settings") ?? {};
-const list = () => shared("commands.list") ?? OLD().commands ?? [];
+const list = () => shared("commands.list") ?? [];
 const setList = (commands) => setShared("commands.list", commands);
-
-function moveOldList() {
-  const { commands, ...rest } = OLD();
-  if (!commands) return;
-  if (shared("commands.list") == null) setList(commands);
-  setShared("firehouse.settings", rest);
-}
 const openEditor = () => openOverlay({ mod: "custom-commands", kind: "dialog", width: 620, height: 520, props: { editor: true } });
 
 const LOCAL = () => `${appHome()}/mods/custom-commands-local`;
@@ -45,7 +37,6 @@ export default class CustomCommands extends View {
       return;
     }
     if (checking()) return;
-    moveOldList();
     let published = null;
     const sync = () => {
       const commands = list();
