@@ -1,6 +1,10 @@
 # Firehouse changelog
 
-Newest first. To update, paste an install prompt from the README into Claude Code again.
+To update to the latest release, paste this into Claude Code:
+
+```
+Read ~/.config/herdr-app/AGENTS.md, then add this layout from its latest release: https://github.com/frodsan/firehouse/releases/latest
+```
 
 ## Unreleased
 
