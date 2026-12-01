@@ -2604,8 +2604,8 @@ export default class Sessions extends View {
       .when(starred, (el) => el.child(item("snooze", isSnoozed ? `Snoozed ${snoozeWord(id)} ${snoozeLabel(id)}…` : "Snooze…", () => openOverlay({ mod: "sessions", kind: "popup", width: 280, height: 300, props: { menu: { id, snoozeOnly: true, prOpen: open } } }), ICON("clock"))))
       .when(starred, (el) => el.child(item("pin", pinned(id) ? "Unpin" : "Pin", () => setPinned(id, !pinned(id)), `mods/workspace-chrome/${pinned(id) ? "pin-off" : "pin"}.svg`)))
       .when(Boolean(url) || Boolean(this.repoUrl) || Boolean(updateFrom), (el) => el.child(line()))
-      .when(Boolean(url), (el) => el.child(item("github", "Open PR on GitHub", () => exec("open", [url]), ICON("external-link"))))
-      .when(Boolean(this.repoUrl), (el) => el.child(item("github-repo", "Open repo on GitHub", () => exec("open", [this.repoUrl]), ICON("external-link"))))
+      .when(Boolean(url), (el) => el.child(item("github", "View pull request", () => exec("open", [url]), ICON("external-link"))))
+      .when(Boolean(this.repoUrl), (el) => el.child(item("github-repo", "View repo", () => exec("open", [this.repoUrl]), ICON("external-link"))))
       .when(Boolean(updateFrom), (el) => el.child(item("update-base", "Update branch", () => {
         const space = spaces().find((s) => s.id === id);
         if (space) this.sendToClaude(space, updateBranchCommand(updateFrom));
