@@ -38,9 +38,3 @@ For the latest release, paste this into Claude Code:
 ```
 Read ~/.config/herdr-app/AGENTS.md, then add this layout from its latest release: https://github.com/frodsan/firehouse/releases/latest
 ```
-
-For the newest changes on master, which may not be released yet, paste this instead:
-
-```
-Read ~/.config/herdr-app/AGENTS.md, then add this layout from its master branch: https://github.com/frodsan/firehouse
-```
