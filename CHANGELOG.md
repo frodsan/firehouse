@@ -12,7 +12,7 @@ Three Firehouse keys move, so they no longer replace Herdr's own keys.
 |---|---|---|
 | New session | `⌘N` | `⇧⌘N` |
 | Claude on your Herdr config | `⌘,` | `⌥⌘K` |
-| Shortcuts | `⇧⌘/` | `⌥⌘/` |
+| Shortcuts | `⇧⌘/` | `⇧⌘H` |
 
 - `⌘N`, `⌘,` and `⇧⌘/` do what Herdr does again: new space, Herdr settings and Herdr's keys.
 - `⌘M` minimizes the window again, and `⌘A` selects all in a terminal again.
