@@ -24,7 +24,3 @@ The version is in `VERSION`, and the changes are in `CHANGELOG.md`. Both install
 - Add an entry at the top of `CHANGELOG.md`: `## <version> · <date>`, then one short line for each change, written for the user. Start a fix with "Fix:".
 - Changes since the last bump can share one entry. Bump the version once per push, not once per commit.
 - Tag the release commit `v<version>` and push the tag.
-
-## Commit
-
-Work on a branch and open a pull request against master. Keep each pull request to one change, and include its version bump and changelog entry.
