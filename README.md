@@ -31,7 +31,7 @@ The Pull request panel (`⌥⌘P`) shows the session's checks and reviews, and h
 - **Change it with Claude.** `⌥⌘,` opens Claude in the folder that holds your setup: this repo when you installed from a clone, or `~/.config/herdr-app`. It is a normal session in the sessions list.
 - **Shortcuts.** `⇧⌘H` shows every shortcut.
 
-## Install
+## Try it
 
 For the latest release, paste this into Claude Code:
 
