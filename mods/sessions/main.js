@@ -2442,7 +2442,7 @@ export default class Sessions extends View {
         .child(div().flex_1())
         .when(Boolean(update), (el) => el
           .child(button("whats-new-later", "Later", false, close))
-          .child(button("whats-new-update", "Update", true, () => { close(); startUpdate(); })))
+          .child(button("whats-new-update", "Update", true, (_e, cx) => cx.spawn(async () => { await startUpdate(); close(); }))))
         .when(!update, (el) => el.child(button("whats-new-done", "Done", true, close))));
   }
 
