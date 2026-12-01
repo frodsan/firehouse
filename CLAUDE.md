@@ -27,4 +27,4 @@ The version is in `VERSION`, and the changes are in `CHANGELOG.md`. Both install
 
 ## Commit
 
-Commit straight to master. Do not create branches.
+Work on a branch and open a pull request against master. Keep each pull request to one change, and include its version bump and changelog entry.
