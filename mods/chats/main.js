@@ -360,6 +360,7 @@ export default class Chats extends View {
     const devOn = Boolean(dev) && dev.id === activeId;
     const configRow = h_flex().id("chat-config").px(8).py(6).mb(6).gap(8).items_center().rounded(8).cursor_pointer()
       .when(devOn, (el) => el.bg(t.selected)).when(!devOn, (el) => el.hover((st) => st.bg(t.hover)))
+      .tooltip("Edit Herdr config with Claude")
       .on_click(() => run("sessions.dev"))
       .child(svg("mods/sessions/assets/settings.svg").size(13).flex_none().text_color(dev?.status === "working" ? t.working : dev?.status === "blocked" ? t.blocked : t.dim))
       .child(v_flex().flex_1().min_w(0)
