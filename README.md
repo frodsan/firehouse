@@ -7,7 +7,7 @@ Put out many fires at once. Firehouse runs your coding agents in Herdr and gets 
 - **New session.** `⇧⌘N` takes a prompt and starts an agent in its own worktree and branch. Don't wait for it. Type the next prompt and start that one too. Every task runs at the same time, and none touches another's files.
 - **Spin-offs.** Find a side task while the agent works on something else? Say "spin off a session to fix the login bug". The agent writes the brief, starts the new session on its own branch, and goes back to what it was doing.
 
-![The New session dialog, with a prompt box, folder and worktree choices, and the folded Claude options](docs/new-session.png)
+![The New session dialog over a sidebar of sessions in three repos and two sections, with folder, section and worktree choices, and the folded Claude options](docs/new-session.png)
 
 ## See only what needs you
 
@@ -29,7 +29,7 @@ The Pull request panel (`⌥⌘P`) shows the session's failing checks and review
 
 The Reviews tab (`⇧⌘R`) lists the pull requests that wait for your review. Open one to see only your files, mark them viewed, comment, and approve or request changes, all synced with GitHub. Check out a branch into its own session, or watch a pull request until it merges.
 
-![The Reviews tab: pull requests that wait for your review, grouped by repo, with one open on its overview](docs/reviews.png)
+![The Reviews tab: pull requests that wait for your review, grouped by repo, and an approved one under Recently reviewed, open on its overview](docs/reviews.png)
 
 ![Files changed in a review: Yours, All and Unresolved comments, Viewed boxes and a split diff](docs/reviews-files.png)
 
