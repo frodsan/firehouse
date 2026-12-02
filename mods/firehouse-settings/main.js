@@ -191,8 +191,8 @@ export default class Settings extends View {
           row("Keep archived chats for", "After that, an archived chat's conversation moves to the Trash.", this.spanControl("archivedDays", days, choice, t))))
         .child(group("New sessions",
           row("Branch prefix", "New worktree branches start with this, e.g. me/fix-login-1a2b. To run a command in each new worktree, add a post-start hook to Worktrunk's config.", input(this.branchPrefix)),
-          row("Claude options", "Whether the New session dialog shows the model, effort and mode, or folds them under one Claude row.", chips("composerAgentOpen", [[false, "Folded"], [true, "Open"]])),
-          row("Prompt placeholder", "The gray text in an empty New session prompt. Leave it empty for the default.", input(this.composerPlaceholder))))
+          row("Prompt placeholder", "The gray text in an empty New session prompt. Leave it empty for the default.", input(this.composerPlaceholder)),
+          row("Claude options", "Whether the New session dialog shows the model, effort and mode, or folds them under one Claude row.", chips("composerAgentOpen", [[false, "Folded"], [true, "Open"]]))))
         .child(group("Settling",
           row("Auto-settle", "Settle a session when its pull request merges or closes. You can still turn it off per session.", onOff("autoSettle")),
           row("Keep settled sessions for", "After that, Herdr deletes a settled session's worktree, with any uncommitted changes, and its Claude conversation. The branch always stays, with its commits.", this.spanControl("settledDays", days, choice, t))))
