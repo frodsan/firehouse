@@ -2293,7 +2293,7 @@ export default class Sessions extends View {
           .on_click((_e, cx) => {
             cx.stop_propagation();
             setShared("sessions.removing", { all: true });
-            confirmRemove(`Clean up ${due} settled ${due === 1 ? "session" : "sessions"}?`, `Herdr deletes ${due === 1 ? "its worktree and Claude conversation" : "their worktrees and Claude conversations"} now, instead of after the keep time. The branches stay. A worktree with uncommitted changes or commits that are not on GitHub stays.`, "sessions.forget-settled");
+            confirmRemove(`Clean up ${due} settled ${due === 1 ? "session" : "sessions"}?`, `Herdr deletes ${due === 1 ? "its worktree and conversation" : "their worktrees and conversations"} now. Work that isn't on GitHub is kept.`, "sessions.forget-settled");
           })
           .child("Clean up"));
       });
@@ -2798,7 +2798,7 @@ export default class Sessions extends View {
         const worktree = Boolean(e?.top && e?.root) && e.top.replace(/\/+$/, "") !== e.root.replace(/\/+$/, "");
         if (worktree) {
           setShared("sessions.removeAsk", { entry: e, at: Date.now() });
-          confirmRemove("Remove session?", `Herdr closes “${e.name}” and deletes its worktree. The branch stays. A worktree with uncommitted changes or commits that are not on GitHub stays too.`, "sessions.remove-confirmed", {});
+          confirmRemove("Remove session?", `Herdr closes “${e.name}” and deletes its worktree. If it has work that isn't on GitHub, Herdr keeps it and tells you.`, "sessions.remove-confirmed", {});
           return;
         }
         confirmRemove("Remove session?", `Herdr closes “${spaces().find((sp) => sp.id === id)?.name ?? "this session"}” and its terminals. The branch and the Claude conversation stay.`, "space.close", { id, confirmed: true });
