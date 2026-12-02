@@ -98,6 +98,8 @@ export function renderBar(view, isChat) {
   return h_flex().size_full().min_w(0).px(10).pl(lightsPadding).gap(3).items_center().bg(t.chrome).border_b(1).border_color(t.border)
     .on_mouse_up("left", () => { view.pressed = null; })
     .on_scroll_wheel(e => { if (Math.abs(e.delta.y) >= 1) run(e.delta.y > 0 ? "tab.prev" : "tab.next"); })
+    // With the sidebar hidden by ⌘B, this button is the way back to it.
+    .when(Boolean(sidebar?.hidden), el => el.child(button("sidebar-show", svg("mods/workspace-chrome/sidebar.svg").size(15), () => run("layout.show", { id: "sidebar" })).tooltip("Show the sidebar (⌘B)")))
     .child(h_flex().id("tab-scroll").flex_1().min_w(0).h_full().items_center().gap(3).overflow_x_scrollbar().children(shown.map(item)))
     .when(!isChat && Boolean(offer), el => el.child(h_flex().id("autofix-offer").h(26).px(8).gap(5).flex_none().items_center().rounded(6)
       .text_size(12).bg(t.selected).text_color(t.foreground).hover(s => s.bg(t.hover)).on_mouse_down("left", stop)
