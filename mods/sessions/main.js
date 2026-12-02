@@ -33,6 +33,27 @@ const prInterval = () => {
 };
 const REVIEW_CHECK_MS = 2 * 60000;
 const AUTO_FIX_MS = 2 * 60000;
+// What auto-fix decided for a session on its last pass, so the panel and the sidebar can say why it waits.
+// pr.autoFixWhy: { [space id]: { state: "watching" | "waiting" | "fixing", text, at } }.
+// pr.autoFixRounds: { [space id]: the last 5 rounds, newest first: { at, what, result?, done? } }.
+function setFixWhy(id, state, text) {
+  const all = { ...(shared("pr.autoFixWhy") ?? {}) };
+  if (all[id]?.state === state && all[id]?.text === text) { all[id] = { ...all[id], at: Date.now() }; }
+  else all[id] = { state, text, at: Date.now() };
+  setShared("pr.autoFixWhy", all);
+}
+function addFixRound(id, what) {
+  const all = { ...(shared("pr.autoFixRounds") ?? {}) };
+  all[id] = [{ at: Date.now(), what }, ...(all[id] ?? [])].slice(0, 5);
+  setShared("pr.autoFixRounds", all);
+}
+function endFixRound(id, result, needsYou) {
+  const all = { ...(shared("pr.autoFixRounds") ?? {}) };
+  const [last, ...rest] = all[id] ?? [];
+  if (!last || last.done) return;
+  all[id] = [{ ...last, result, done: Date.now(), needsYou: Boolean(needsYou) }, ...rest];
+  setShared("pr.autoFixRounds", all);
+}
 const MEMBER = ["OWNER", "MEMBER", "COLLABORATOR"];
 const THREADS = `query($owner: String!, $name: String!, $number: Int!) {
   viewer { login }
@@ -67,7 +88,8 @@ async function requiredChecks(repo, base, cwd, on) {
 
 async function autoFixState(cwd, on) {
   const r = await exec("gh", ["pr", "view", "--json", "number,url,state,isDraft,headRefOid,baseRefName,mergeable,statusCheckRollup"], { cwd, on });
-  if (r.code !== 0) return null;
+  // No pull request yet is not an error: auto-fix can be on and wait for one.
+  if (r.code !== 0) return /no pull requests found/i.test(r.stderr ?? "") ? { state: "NONE" } : null;
   const view = JSON.parse(r.stdout);
   const latest = new Map();
   for (const e of view.statusCheckRollup ?? []) {
@@ -123,7 +145,7 @@ async function autoFixState(cwd, on) {
   }
   const conflict = view.mergeable === "CONFLICTING";
   const readyForReview = view.isDraft && !conflict && !failing.length && !(requiredPending ?? pending) && latest.size > 0 && unresolved === 0;
-  return { ...view, failing, requiredFailing, threads, disliked, conflict, readyForReview };
+  return { ...view, failing, requiredFailing, threads, disliked, conflict, readyForReview, pending };
 }
 
 function autoFixPrompt(state, parts) {
@@ -1196,7 +1218,19 @@ export default class Sessions extends View {
       return;
     }
     if (command === "requests") return this.runRequests(cx);
-    if (command === "autofix-now") { const space = this.active(); if (space) this.runAutoFix(cx, space.id); return; }
+    if (command === "autofix-now") {
+      // Run now: a round right away, even after needs you or a pause. It starts the round count again.
+      const space = this.active();
+      if (!space) return;
+      const config = map("pr.autoFix")[space.id];
+      if (config) {
+        const { paused, ...rest } = config;
+        setShared("pr.autoFix", { ...map("pr.autoFix"), [space.id]: { ...rest, rounds: 0 } });
+        const status = { ...map("pr.autoFixStatus") };
+        if (status[space.id]?.state === "needs_you") { delete status[space.id]; setShared("pr.autoFixStatus", status); }
+      }
+      return this.runAutoFix(cx, space.id);
+    }
     if (command === "spinoff") return this.runSpinoffs(cx);
     if (command === "remove-folder") return this.removeFolder();
     if (command === "forget-settled") return cx.spawn(async (cx) => this.forgetPending(cx));
@@ -1396,12 +1430,14 @@ export default class Sessions extends View {
           if (Date.now() - this.fixIdleSince[id] < 60000) continue;
           delete this.fixIdleSince[id];
           status[id] = { state: "done", reason: "Claude finished without a report", at: Date.now() };
+          endFixRound(id, "Finished without a report");
           changed = true;
           continue;
         }
         await exec("rm", ["-f", `${AUTOFIX_DIR()}/${number}.json`]);
         const report = JSON.parse(text);
         status[id] = { state: report.state === "needs_you" ? "needs_you" : "done", reason: report.reason ?? "", at: Date.now() };
+        endFixRound(id, report.reason || (status[id].state === "needs_you" ? "Needs you" : "Done"), status[id].state === "needs_you");
         if (status[id].state === "needs_you") wakeForYou(id);
         changed = true;
       }
@@ -1459,14 +1495,20 @@ export default class Sessions extends View {
       for (const [id, config] of Object.entries(enabled)) {
         const space = spaces().find((sp) => sp.id === id);
         if (now && id !== now) continue;
-        if (!space || space.status === "working" || space.status === "blocked") continue;
+        if (!space) continue;
+        if (space.status === "working" || space.status === "blocked") {
+          if (!config.round || map("pr.autoFixStatus")[id]) setFixWhy(id, "waiting", space.status === "working" ? "Claude is busy. Auto-fix runs when it is idle." : "The session waits for you, so auto-fix waits too.");
+          continue;
+        }
         if (config.kick) { const { kick, ...rest } = map("pr.autoFix")[id] ?? {}; setShared("pr.autoFix", { ...map("pr.autoFix"), [id]: rest }); }
         const offering = space.active && id !== now;
         if (map("pr.autoFixStatus")[id]?.state === "needs_you" || config.paused) continue;
         const row = this.info(space, ps);
-        if (!row.g) continue;
+        if (!row.g) { setFixWhy(id, "waiting", "This session is not in a git repository."); continue; }
         const state = await autoFixState(row.g.top, row.g.on).catch(() => null);
-        if (!state || state.state !== "OPEN") continue;
+        if (!state) { setFixWhy(id, "waiting", "Could not read the pull request from GitHub."); continue; }
+        if (state.state === "NONE") { setFixWhy(id, "waiting", "Waiting for a pull request. Auto-fix starts when one opens."); continue; }
+        if (state.state !== "OPEN") { setFixWhy(id, "watching", `The pull request is ${state.state.toLowerCase()}.`); continue; }
         const handled = new Set(config.handled ?? []);
         const dislikes = (state.disliked ?? []).filter((x) => !handled.has(x.key));
         if (dislikes.length) {
@@ -1491,12 +1533,14 @@ export default class Sessions extends View {
           this.setAutoFixOffer(id, null);
           if (config.number !== state.number) setShared("pr.autoFix", { ...map("pr.autoFix"), [id]: base });
           await this.markReady(row, state);
+          setFixWhy(id, "watching", state.pending ? "Nothing failing yet. Checks are still running." : "Nothing to fix.");
           continue;
         }
         const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
         const summary = [conflict ? "conflicts" : "", checks.length ? count(checks.length, "failing check", "failing checks") : "", threads.length ? count(threads.length, "comment", "comments") : ""].filter(Boolean).join(", ");
         if (offering) {
           this.setAutoFixOffer(id, { summary, head: state.headRefOid });
+          setFixWhy(id, "waiting", `You are in this session, so it waits to fix ${summary}. Run now starts it.`);
           continue;
         }
         this.setAutoFixOffer(id, null);
@@ -1509,7 +1553,10 @@ export default class Sessions extends View {
         delete status[id];
         setShared("pr.autoFixStatus", status);
         this.sendToClaude(space, autoFixPrompt(state, { conflict, checks, threads }));
+        setFixWhy(id, "fixing", `Fixing ${summary}${threads.length ? `, round ${rounds} of ${AUTOFIX_ROUNDS}` : ""}.`);
+        addFixRound(id, summary);
       }
+      setShared("pr.autoFixPassAt", Date.now());
       this.fixing = false;
       const next = this.fixNow;
       this.fixNow = null;
@@ -1745,7 +1792,7 @@ export default class Sessions extends View {
     this.adoptCreated(sp);
     if (machines().some((m) => m.layout !== "ready")) return;
     const ids = new Set(sp.map((s) => s.id));
-    for (const key of ["focus.starred", "focus.snoozed", "focus.untilReview", "focus.untilQueue", "focus.untilNeeded", "focus.pinned", "sessions.membership", "sessions.repoOf", "sessions.whereFile", "sessions.noAutoSettle", "sessions.prOpenSeen", "pr.autoFix", "pr.autoFixStatus", "pr.autoFixOffer", "pr.mergeWhenReady", "pr.readyFor"]) {
+    for (const key of ["focus.starred", "focus.snoozed", "focus.untilReview", "focus.untilQueue", "focus.untilNeeded", "focus.pinned", "sessions.membership", "sessions.repoOf", "sessions.whereFile", "sessions.noAutoSettle", "sessions.prOpenSeen", "pr.autoFix", "pr.autoFixStatus", "pr.autoFixOffer", "pr.autoFixWhy", "pr.autoFixRounds", "pr.mergeWhenReady", "pr.readyFor"]) {
       const value = map(key);
       const kept = Object.fromEntries(Object.entries(value).filter(([id]) => ids.has(id)));
       if (Object.keys(kept).length !== Object.keys(value).length) setShared(key, kept);
@@ -2647,6 +2694,8 @@ export default class Sessions extends View {
         .when(isSnoozed, (el) => el.child(line()).child(option("unsnooze", "Unsnooze", null, () => { close(); snooze(id, null); })));
     }
     const open = Boolean(url) && p.menu.entry?.pr?.state === "OPEN";
+    // A session on its own branch without a pull request can turn on auto-fix ahead of one.
+    const noPr = !url && Boolean(p.menu.entry?.branch) && !DEFAULT_BRANCHES.has(p.menu.entry.branch);
     const toggle = (key, text, on, action, icon) => h_flex().id(`menu-${key}`).h(28).px(10).gap(8).items_center().rounded(6).text_size(12.5).text_color(t.foreground)
       .cursor_pointer().hover((st) => st.bg(t.hover))
       .on_click(() => { close(); action(); })
@@ -2670,8 +2719,13 @@ export default class Sessions extends View {
       }, "mods/workspace-chrome/branch.svg")))
       .when(open && Boolean(p.menu.entry?.pr?.isDraft), (el) => el.child(item("ready", "Ready for review", () => request({ kind: "ready", entry: p.menu.entry }), ICON("pr-open"))))
       .when(p.menu.entry?.pr?.state === "CLOSED", (el) => el.child(item("reopen", "Reopen pull request", () => request({ kind: "reopen", entry: p.menu.entry }), ICON("pr-open"))))
-      .when(Boolean(url), (el) => el.child(line()).child(label("Automatically")))
-      .when(open, (el) => el.child(toggle("autofix", "Fix", Boolean(map("pr.autoFix")[id]), () => setAutoFix(id, !map("pr.autoFix")[id]), ICON("wrench"))))
+      .when(Boolean(url) || noPr, (el) => el.child(line()).child(label("Automatically")))
+      .when(open || noPr, (el) => el.child(toggle("autofix", "Fix", Boolean(map("pr.autoFix")[id]), () => {
+        const on = !map("pr.autoFix")[id];
+        setAutoFix(id, on);
+        // Turning it on for a pull request opens the panel on that session, where auto-fix shows what it does.
+        if (on && url) { run("space.select", { id }); run("layout.select", { stack: "panel-body", child: "pull-request" }); run("layout.show", { id: "panel" }); }
+      }, ICON("wrench"))))
       .when(open && (!p.menu.entry?.pr?.stacked || autoMerge), (el) => el.child(toggle("auto-merge", "Merge", autoMerge, () => request({ kind: "automerge", entry: p.menu.entry, on: !autoMerge }), ICON("git-merge-queue"))))
       .when(Boolean(url), (el) => el.child(toggle("auto-settle", "Settle", !noAutoSettle, () => {
         const all = { ...map("sessions.noAutoSettle") };

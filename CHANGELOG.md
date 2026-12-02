@@ -10,6 +10,10 @@ Read ~/.config/herdr-app/AGENTS.md, then add this layout from its latest release
 
 ### Enhancements
 
+- The pull request panel shows what auto-fix is doing: running, waiting and why, or needs you, when it checks next, and its recent rounds. Run now starts a round right away.
+- Automatically opens by itself while auto-fix runs, needs you or has just finished a round.
+- Auto-fix can be turned on before the pull request exists, and starts when one opens.
+- Turning on auto-fix from the right-click menu opens the pull request panel.
 - The pull request panel has a close button next to Refresh.
 
 ### Bug fixes

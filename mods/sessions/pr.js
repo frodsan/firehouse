@@ -343,6 +343,43 @@ export class PullRequestPanel {
     });
   }
 
+  // What auto-fix is doing for a session, from the decision of its last pass in pr.autoFixWhy and the round state.
+  // short goes in the folded heading ("Fix waiting"); text and the dot color go under the Fix switch.
+  fixInfo(id, t) {
+    const config = shared("pr.autoFix")?.[id] ?? {};
+    const status = shared("pr.autoFixStatus")?.[id];
+    const why = shared("pr.autoFixWhy")?.[id];
+    // attentionAt: when something worth a look began, so the Automatically group opens for it.
+    if (config.paused) return { short: "paused", color: t.blocked, attentionAt: status?.at ?? config.round?.at ?? 1, text: `Paused: ${config.paused}. Run now starts it again.` };
+    if (status?.state === "needs_you") return { short: "needs you", color: t.blocked, attentionAt: status.at, text: `Needs you: ${status.reason || "the agent asked a question"}.` };
+    const fresh = config.round && Date.now() - config.round.at < 3 * 60 * 60000 && !status;
+    if (fresh) return { short: "running", color: t.working, attentionAt: config.round.at, text: why?.state === "fixing" ? `${why.text.replace(/\.$/, "")}, started ${ago(new Date(config.round.at).toISOString())} ago.` : `Fixing ${config.round.kinds.join(", ")}.` };
+    const passAt = shared("pr.autoFixPassAt") ?? 0;
+    const minutes = Math.max(1, Math.ceil((passAt + 2 * 60000 - Date.now()) / 60000));
+    const next = passAt ? ` Next check in ${minutes} min.` : "";
+    if (why?.state === "waiting") return { short: "waiting", color: t.muted, text: `${why.text}${next}` };
+    const recent = status?.state === "done" && Date.now() - status.at < 10 * 60000;
+    return { short: "on", color: t.done, attentionAt: recent ? status.at : null, text: `${why?.text ?? "Watching for failing checks, conflicts and review comments."}${next}`, last: status?.state === "done" ? status : null };
+  }
+
+  fixPanel(id, fix, t) {
+    const rounds = shared("pr.autoFixRounds")?.[id] ?? [];
+    const open = localStorage.getItem("autofix.rounds.open") === "1";
+    const when = (ms) => `${ago(new Date(ms).toISOString())} ago`;
+    return v_flex().pl(29).pr(8).pb(6).gap(4).text_size(11.5)
+      .child(h_flex().gap(6).items_start()
+        .child(div().flex_none().mt(4).size(6).rounded(3).bg(fix.color))
+        .child(div().flex_1().min_w(0).text_color(t.muted).child(fix.text)))
+      .when(Boolean(fix.last), (el) => el.child(div().pl(12).text_color(t.dim).child(`Last round ${when(fix.last.at)}: ${fix.last.reason || "done"}.`)))
+      .child(h_flex().pl(6).gap(2)
+        .child(this.small(`autofix-run-${id}`, "Run now", () => setShared("sessions.forward", { command: "autofix-now", at: Date.now() }), t))
+        .when(rounds.length > 0, (el) => el.child(this.small(`autofix-rounds-${id}`, `${open ? "▾" : "▸"} Recent rounds · ${rounds.length}`, (cx) => { localStorage.setItem("autofix.rounds.open", open ? "0" : "1"); cx.notify(); }, t))))
+      .when(open && rounds.length > 0, (el) => el.child(v_flex().pl(12).gap(3)
+        .children(rounds.map((r) => h_flex().gap(6).items_start()
+          .child(div().flex_none().w(52).text_color(t.dim).child(when(r.at)))
+          .child(div().flex_1().min_w(0).text_color(t.muted).child(`${r.what} → ${r.done ? r.result : "running"}`))))));
+  }
+
   small(id, label, onClick, t) {
     return div().id(id).px(6).py(2).rounded(5).text_size(11.5).text_color(t.accent).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
       .on_click((_e, cx) => { cx.stop_propagation(); onClick(cx); }).child(label);
@@ -377,7 +414,26 @@ export class PullRequestPanel {
     if (this.error[c.path] && !entry) return frame(div().pt(14).text_size(12.5).text_color(t.blocked).child(this.error[c.path]));
     if (!entry) return frame(div().pt(14).text_size(12.5).text_color(t.dim).child("Loading…"));
     const s = entry.status;
-    if (!s) return frame(div().pt(14).text_size(12.5).text_color(t.dim).child("This session has no pull request yet."));
+    if (!s) {
+      // Auto-fix can be on before the pull request exists: it waits for one, then starts.
+      const autoFix = Boolean(shared("pr.autoFix")?.[c.s.id]);
+      const fix = autoFix ? this.fixInfo(c.s.id, t) : null;
+      return frame(v_flex()
+        .child(div().pt(14).text_size(12.5).text_color(t.dim).child("This session has no pull request yet."))
+        .child(h_flex().id("pr-autofix-early").mt(12).h(28).px(8).gap(8).items_center().rounded(6).text_size(12).cursor_pointer().hover((st) => st.bg(t.hover))
+          .tooltip("Turn it on now: when the agent opens the pull request, it fixes failed checks, conflicts and review comments.")
+          .on_click((_e, cx) => {
+            const all = { ...(shared("pr.autoFix") ?? {}) };
+            if (all[c.s.id]) delete all[c.s.id];
+            else all[c.s.id] = { handled: [], rounds: 0, kick: true };
+            setShared("pr.autoFix", all);
+            cx.notify();
+          })
+          .child(svg(ICON("wrench")).size(13).flex_none().text_color(autoFix ? t.accent : t.muted))
+          .child(div().flex_1().truncate().text_color(t.foreground).child("Fix"))
+          .child(div().flex_none().px(6).py(1).rounded(4).text_size(11).when(autoFix, (el) => el.bg(t.selected).text_color(t.foreground)).when(!autoFix, (el) => el.text_color(t.dim)).child(autoFix ? "On" : "Off")))
+        .when(Boolean(fix), (el) => el.child(this.fixPanel(c.s.id, fix, t))));
+    }
     const open = s.state === "OPEN";
     const state = s.isDraft ? "draft" : { OPEN: "open", MERGED: "merged", CLOSED: "closed" }[s.state];
     const stateColor = { open: t.done, draft: t.dim, merged: t.ansi5, closed: t.ansi1 }[state];
@@ -460,10 +516,13 @@ export class PullRequestPanel {
           .child(div().flex_1().truncate().text_color(t.foreground).child(label))
           .child(div().flex_none().px(6).py(1).rounded(4).text_size(11).when(on, (el) => el.bg(t.selected).text_color(t.foreground)).when(!on, (el) => el.text_color(t.dim)).child(on ? "On" : "Off"));
         const divider = () => div().h(1).bg(t.border);
-        // Folded by default. The heading names the switches that are on.
-        const autoOpen = localStorage.getItem("auto.open") === "1";
-        const on = [autoFix && "Fix", autoMerge && "Merge", autoSettle && "Settle"].filter(Boolean);
-        return el.child(divider().mt(14)).child(this.heading(`Automatically${on.length ? ` · ${on.join(", ")} on` : ""}`, t, null, { id: "auto-toggle", open: autoOpen, onClick: () => localStorage.setItem("auto.open", autoOpen ? "0" : "1") }))
+        const fix = autoFix ? this.fixInfo(c.s.id, t) : null;
+        // Folded by default, and open while auto-fix runs, needs you or just finished a round. Folding it then
+        // keeps it folded until the next of those. The heading names the switches that are on, and what auto-fix does.
+        const foldedAt = Number(localStorage.getItem("auto.foldedAt") ?? 0);
+        const autoOpen = localStorage.getItem("auto.open") === "1" || Boolean(fix?.attentionAt && fix.attentionAt > foldedAt);
+        const on = [autoFix && `Fix ${fix.short}`, autoMerge && "Merge", autoSettle && "Settle"].filter(Boolean);
+        return el.child(divider().mt(14)).child(this.heading(`Automatically${on.length ? ` · ${on.join(", ")} on` : ""}`, t, null, { id: "auto-toggle", open: autoOpen, onClick: () => { if (autoOpen) localStorage.setItem("auto.foldedAt", String(Date.now())); localStorage.setItem("auto.open", autoOpen ? "0" : "1"); } }))
           .when(autoOpen, (el) => el.child(v_flex().gap(1)
             .child(toggle("pr-autofix", "Fix", "Claude fixes failed checks, conflicts and review comments.", autoFix, "wrench", () => {
               const all = { ...(shared("pr.autoFix") ?? {}) };
@@ -474,6 +533,7 @@ export class PullRequestPanel {
               delete status[c.s.id];
               setShared("pr.autoFixStatus", status);
             }))
+            .when(Boolean(fix), (el) => el.child(this.fixPanel(c.s.id, fix, t)))
             .when(autoMerge || ["main", "master"].includes(s.baseRefName), (el) => el.child(toggle("pr-auto", "Merge", "Merge once it is approved and green, through the merge queue or GitHub auto-merge.", autoMerge, "git-merge-queue", () => {
               setShared("sessions.requests", [...(shared("sessions.requests") ?? []), { kind: "automerge", entry: { id: c.s.id, cwd: c.path, machine: c.s.machine ?? null, pr: { url: s.url, autoMergeRequest: s.autoMerge ? {} : null } }, on: !autoMerge, at: Date.now() }]);
               run("sessions.requests");
