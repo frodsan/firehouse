@@ -13,6 +13,10 @@ Read ~/.config/herdr-app/AGENTS.md, then add this layout from its latest release
 - After you approve a pull request in Reviews, the next one that waits for you opens.
 - Files changed shows All when none of the changed files are yours.
 
+### Bug fixes
+
+- Long lines in a review's diff wrap instead of being cut off.
+
 ## 0.3.0 · 2026-12-02
 
 ### Enhancements

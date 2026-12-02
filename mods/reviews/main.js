@@ -765,7 +765,8 @@ export default class Reviews extends View {
         .when(side === "RIGHT", (el) => el.border_l_1().border_color(t.border))
         .when(Boolean(spot), (el) => el.cursor_pointer().hover((st) => st.bg(t.hover)).on_click((_e, cx) => { this.startDraft({ kind: "line", ...spot }, cx); }))
         .child(div().w(46).flex_none().pr(10).text_right().text_color(t.dim).child(entry ? String(entry.n) : ""))
-        .child(div().flex_1().min_w(0).whitespace_nowrap().overflow_hidden()
+        // Long lines wrap, as on GitHub, so their end stays readable.
+        .child(div().flex_1().min_w(0).whitespace_normal()
           .text_color(kind === "del" ? t.blocked : kind === "add" ? t.done : t.muted)
           .child(entry ? (entry.text || " ") : " "));
     };
@@ -828,7 +829,7 @@ export default class Reviews extends View {
       else if (line.startsWith("+")) { at = ["RIGHT", newLine]; newLine += 1; }
       else { at = ["RIGHT", newLine]; oldLine += 1; newLine += 1; }
       const spot = at ? { path: file.filename, side: at[0], line: at[1] } : null;
-      rows.push(div().id(`line-${file.filename}-${rows.length}`).px(14).font_family(mono).text_size(11.5).whitespace_nowrap()
+      rows.push(div().id(`line-${file.filename}-${rows.length}`).px(14).font_family(mono).text_size(11.5).whitespace_normal()
         .when(Boolean(spot), (el) => el.cursor_pointer().hover((st) => st.bg(t.hover)).on_click((_e, cx) => { this.startDraft({ kind: "line", ...spot }, cx); }))
         .when(line.startsWith("+"), (el) => el.text_color(t.done))
         .when(line.startsWith("-"), (el) => el.text_color(t.blocked))
