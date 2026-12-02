@@ -32,6 +32,7 @@ export default class Shortcuts extends View {
         ["sessions.changes", "Changes"],
         ["sessions.pull-request", "Pull request"],
         ["sessions.rails", "Rails console"],
+        ["sessions.list", "Sessions list"],
         ["sessions.chats", "Chats with Claude"],
         ["sessions.reviews", "Reviews"],
       ]],

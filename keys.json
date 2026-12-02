@@ -10,6 +10,7 @@
     "cmd-alt-p": "sessions.pull-request",
     "cmd-shift-t": "sessions.rails",
     "cmd-shift-c": "sessions.chats",
+    "cmd-shift-s": "sessions.list",
     "cmd-shift-r": "sessions.reviews",
     "cmd-shift-,": "sessions.settings",
     "cmd-alt-,": "sessions.dev",

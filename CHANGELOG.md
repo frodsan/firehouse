@@ -10,6 +10,7 @@ Read ~/.config/herdr-app/AGENTS.md, then add this layout from its latest release
 
 ### Enhancements
 
+- `⇧⌘S` shows the sessions list from anywhere, even with the sidebar hidden.
 - Open on GitHub in the right-click menu opens the repo when the session has no pull request.
 - The new session dialog folds the model, effort and mode under one Claude row. It shows your real defaults, like Opus 5.5, and a setting picks folded or open.
 - The top of the sidebar has a command palette button and a Hide the sidebar button, like ⌘B. While the sidebar is hidden, a button in the tab bar shows it again.

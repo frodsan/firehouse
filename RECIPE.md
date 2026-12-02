@@ -66,6 +66,7 @@ Type is Herdr's UI font. Sidebar rows are 13px, meta lines 11px to 12px.
 | `⌥⌘C` | Changes: lazygit in a pane on the right. |
 | `⇧⌘T` | A "Rails console" tab running `bin/rails console`. |
 | `⌥⌘P` | Shows or hides the Pull request panel. |
+| `⇧⌘S` | Shows the sessions list, from the chats or reviews list, and shows the sidebar when it is hidden. |
 | `⇧⌘C` | Swaps the sessions list and the chats list. |
 | `⇧⌘R` | Swaps the sessions list and the reviews list. |
 | `⇧⌘,` | Firehouse settings. The gear in the header opens it too. |
