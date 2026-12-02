@@ -1081,8 +1081,22 @@ export default class Sessions extends View {
 
   async forgetPending(cx) {
     const job = shared("sessions.removing");
-    if (!job?.settled && !job?.keptAll) return;
+    if (!job?.settled && !job?.keptAll && !job?.all) return;
     setShared("sessions.removing", null);
+    if (job.all) {
+      // Clean up: the settled sessions leave the list at once, and their cleanup runs now instead of after the keep
+      // time. One whose worktree has work that is not on GitHub comes back, marked kept.
+      const due = allSettled().filter((e) => !e.kept);
+      setShared("sessions.archive", allSettled().filter((e) => e.kept));
+      cx.notify();
+      let kept = 0;
+      for (const entry of due) {
+        const reason = await cleanUpSettled(entry, false).catch((e) => String(e?.message ?? e));
+        if (reason) { kept += 1; setShared("sessions.archive", [...allSettled(), { ...entry, kept: reason }]); }
+      }
+      if (kept) notify({ title: `Kept ${kept} of ${due.length} worktrees`, body: `${kept === 1 ? "It has" : "They have"} uncommitted changes or commits that are not on GitHub. ${kept === 1 ? "It stays" : "They stay"} under Settled.`, level: "warning", timeout: 8000 });
+      return cx.notify();
+    }
     const entries = job.keptAll ? allSettled().filter((e) => e.kept) : allSettled().filter((e) => e.key === job.settled);
     const failed = [];
     for (const entry of entries) {
@@ -2269,6 +2283,19 @@ export default class Sessions extends View {
             confirmRemove(`Remove ${kept} kept ${kept === 1 ? "session" : "sessions"}?`, `Herdr deletes ${kept === 1 ? "its worktree" : "their worktrees"} with any uncommitted changes, and the Claude conversations. The branches stay, with their commits.`, "sessions.forget-settled");
           })
           .child(`Remove kept · ${kept}`));
+      })
+      .map((el) => {
+        const due = entries.filter((e) => !e.kept).length;
+        if (!due) return el;
+        return el.child(div().id("archive-clean-up").flex_none().px(6).py(2).rounded(4).text_size(11.5).text_color(t.dim)
+          .hover((st) => st.bg(t.raised).text_color(t.foreground))
+          .tooltip("Delete the worktrees and conversations of all settled sessions now, instead of after the keep time")
+          .on_click((_e, cx) => {
+            cx.stop_propagation();
+            setShared("sessions.removing", { all: true });
+            confirmRemove(`Clean up ${due} settled ${due === 1 ? "session" : "sessions"}?`, `Herdr deletes ${due === 1 ? "its worktree and Claude conversation" : "their worktrees and Claude conversations"} now, instead of after the keep time. The branches stay. A worktree with uncommitted changes or commits that are not on GitHub stays.`, "sessions.forget-settled");
+          })
+          .child("Clean up"));
       });
     if (!open) return [head];
     return [head, ...entries.map((entry) => h_flex().id(`archived-${entry.key}`).px(8).py(5).gap(8).items_center().rounded(6).hover((st) => st.bg(t.hover))
