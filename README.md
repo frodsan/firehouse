@@ -4,14 +4,12 @@ Put out many fires at once. Firehouse runs your coding agents in Herdr and gets 
 
 ## Start a task in one keystroke
 
-![The New session dialog, with a prompt box, folder and worktree choices, and the folded Claude options](docs/new-session.png)
-
 - **New session.** `⇧⌘N` takes a prompt and starts an agent in its own worktree and branch. Don't wait for it. Type the next prompt and start that one too. Every task runs at the same time, and none touches another's files.
 - **Spin-offs.** Find a side task while the agent works on something else? Say "spin off a session to fix the login bug". The agent writes the brief, starts the new session on its own branch, and goes back to what it was doing.
 
-## See only what needs you
+![The New session dialog, with a prompt box, folder and worktree choices, and the folded Claude options](docs/new-session.png)
 
-![Focus mode: only the sessions you picked, one that needs you, one working, one snoozed until tomorrow and one settled, with the right-click menu open](docs/focus-mode.png)
+## See only what needs you
 
 Get each pull request merged, and see a session only when its agent needs you.
 
@@ -19,19 +17,21 @@ Get each pull request merged, and see a session only when its agent needs you.
 - **Autopilot.** The agent fixes CI, conflicts and review comments, and merges. The session then leaves your list.
 - **Snooze.** Waiting on a reviewer? The session comes back when someone asks for changes, comments or approves.
 
-## Your pull request, next to the agent
+![Focus mode: only the sessions you picked, one that needs you, one working, one snoozed until tomorrow and one settled, with the right-click menu open](docs/focus-mode.png)
 
-![The Pull request panel beside an agent: a failing check with Why, Fix and Re-run, and review threads from a person and a bot](docs/pull-request-panel.png)
+## Your pull request, next to the agent
 
 The Pull request panel (`⌥⌘P`) shows the session's failing checks and review threads. Reply, react and resolve threads there, or send them to the agent in one click.
 
+![The Pull request panel beside an agent: a failing check with Why, Fix and Re-run, and review threads from a person and a bot](docs/pull-request-panel.png)
+
 ## Reviews in the same place
+
+The Reviews tab (`⇧⌘R`) lists the pull requests that wait for your review. Open one to see only your files, mark them viewed, comment, and approve or request changes, all synced with GitHub. Check out a branch into its own session, or watch a pull request until it merges.
 
 ![The Reviews tab: pull requests that wait for your review, grouped by repo, with one open on its overview](docs/reviews.png)
 
 ![Files changed in a review: Yours, All and Unresolved comments, Viewed boxes and a split diff](docs/reviews-files.png)
-
-The Reviews tab (`⇧⌘R`) lists the pull requests that wait for your review. Open one to see only your files, mark them viewed, comment, and approve or request changes, all synced with GitHub. Check out a branch into its own session, or watch a pull request until it merges.
 
 ## Everything else
 
