@@ -1200,7 +1200,7 @@ export default class Sessions extends View {
     if (command === "forget-settled") return cx.spawn(async (cx) => this.forgetPending(cx));
     if (command === "new-chat") return run("chats.new");
     if (command === "chats") return this.toggleChats();
-    if (command === "list") { run("layout.show", { id: "sidebar" }); return this.showView("work"); }
+    if (command === "list") { run("layout.show", { id: "sidebar" }); this.showView("work"); if (shared("focus.on")) return cx.spawn(async (cx) => { await setFocus(false); cx.notify(); }); return; }
     if (command === "reviews") return this.toggleReviews();
     if (command === "checkout-pr") return this.checkoutPr(cx);
     if (command === "new-session") return sidebarList() === "chats" ? run("chats.new") : this.openComposer();

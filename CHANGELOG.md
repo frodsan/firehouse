@@ -8,6 +8,10 @@ Read ~/.config/herdr-app/AGENTS.md, then add this layout from its latest release
 
 ## Unreleased
 
+### Enhancements
+
+- `⇧⌘S` also turns off focus mode, so it shows every session.
+
 ### Bug fixes
 
 - Update Firehouse no longer says an old version is the latest. It now reads the installed version each time, and says so when it cannot reach GitHub.
