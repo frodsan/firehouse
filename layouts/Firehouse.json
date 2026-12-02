@@ -14,7 +14,10 @@
           "id": "brand",
           "type": "block",
           "content": {
-            "mod": "workspace-chrome"
+            "mod": "sessions",
+            "props": {
+              "brand": true
+            }
           },
           "size": {
             "px": 46

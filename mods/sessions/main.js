@@ -1,4 +1,4 @@
-import { View, div, svg } from "gpui-kit";
+import { View, div, svg, image } from "gpui-kit";
 import { initBar, renderBar } from "./bar.js";
 import { PullRequestPanel, updateBranchCommand } from "./pr.js";
 import { conf, setConf, openSettings, quickFlags, inMergeHours, mergeHoursLabel } from "./config.js";
@@ -766,6 +766,7 @@ async function startUpdate() {
 
 export default class Sessions extends View {
   init(_props, cx) {
+    if (props()?.brand) return;
     if (props()?.bar) {
       initBar(this);
       // Herdr sends a command only to copies on screen, so the header misses them while the sidebar is hidden.
@@ -2000,6 +2001,7 @@ export default class Sessions extends View {
 
   render(cx) {
     if (props()?.pr) return this.panel.render();
+    if (props()?.brand) return this.renderBrand();
     if (props()?.bar) return renderBar(this, isSideSpace(spaces().find((s) => s.active) ?? {}) || sidebarList() !== "sessions");
     if (props()?.header) return this.renderHeader();
     if (props()?.composer) return this.renderComposer();
@@ -2327,6 +2329,22 @@ export default class Sessions extends View {
         cx.notify();
       }
     });
+  }
+
+  // The top of the sidebar, in place of Herdr's workspace-chrome header: the same logo and title,
+  // with the command palette and Hide the sidebar instead of search and the fold-to-rail button.
+  renderBrand() {
+    const t = theme();
+    const w = window();
+    const button = (id, icon, label, action) => div().id(id).size(26).flex_none().flex().items_center().justify_center().rounded(6).text_color(t.muted)
+      .hover((st) => st.bg(t.hover).text_color(t.foreground)).tooltip(label)
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click(action).child(svg(icon).size(15));
+    return h_flex().size_full().bg(t.chrome).pl(w?.platform === "macos" && !w?.fullscreen ? 76 : 14).pr(10).gap(4).items_center().text_size(13.5)
+      .child(h_flex().flex_1().min_w(0).gap(8).items_center()
+        .child(image("frame/welcome/herdr.png").size(20).rounded(5))
+        .child(div().font_semibold().text_color(t.foreground).child("Herdr")))
+      .child(button("brand-palette", ICON("command"), withKey("Command palette", "app.palette"), () => run("app.palette")))
+      .child(button("brand-sidebar", "mods/workspace-chrome/sidebar.svg", withKey("Hide the sidebar", "layout.toggle"), () => run("layout.hide", { id: "sidebar" })));
   }
 
   renderComposer() {
