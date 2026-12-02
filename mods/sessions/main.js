@@ -2047,7 +2047,7 @@ export default class Sessions extends View {
     const button = (id, tip, icon, onClick) => div().id(id).p(4).rounded(6).text_color(t.dim).cursor_pointer()
       .hover((st) => st.bg(t.hover).text_color(t.foreground)).tooltip(tip).on_click(onClick).child(svg(ICON(icon)).size(13));
     const heading = h_flex().flex_none().px(14).pt(4).pb(8).gap(2).items_center()
-      .child(div().flex_1().text_size(12.5).font_medium().text_color(t.foreground).child("Sessions"))
+      .child(div().flex_1().text_size(12.5).font_medium().text_color(t.foreground).child(shared("focus.on") ? "Focus" : "Sessions"))
       .child(div().id("sessions-refresh").p(4).rounded(6).text_color(t.dim).cursor_pointer()
         .hover((st) => st.bg(t.hover).text_color(t.foreground)).tooltip(this.manualRefresh ? "Refreshing…" : "Refresh")
         .on_click((_e, cx) => this.refreshNow(cx))
@@ -2070,17 +2070,23 @@ export default class Sessions extends View {
   renderHeader() {
     const t = theme();
     const focus = Boolean(shared("focus.on"));
+    // Sessions and Focus are tabs like Chats and Reviews: one of them is always the highlighted one.
+    const onList = !this.chatsMode && !this.reviewsMode && this.activeView() === "work";
+    const tab = (id, icon, on, tooltip, onClick) => div().id(id).p(5).rounded(6).text_color(on ? t.accent : t.dim).when(on, (el) => el.bg(t.raised))
+      .hover((st) => st.bg(t.hover).text_color(on ? t.accent : t.foreground)).tooltip(tooltip)
+      .on_click((_e, cx) => cx.spawn(async (cx) => { await onClick(); cx.notify(); }))
+      .child(svg(ICON(icon)).size(14));
     return h_flex().w_full().h(34).pl(10).pr(8).flex_none().items_center().gap(4).text_size(12).text_color(t.dim)
+      .child(tab("sessions-tab", "list", onList && !focus, withKey("All sessions", "sessions.list"), async () => { this.showView("work"); if (focus) await setFocus(false); }))
+      .child(tab("focus-tab", "focus", onList && focus, `${withKey("Focus mode", "sessions.focus")}: only the sessions you added, sounds off`, async () => {
+        this.showView("work");
+        if (!focus) await setFocus(true);
+      }))
       .child(div().id("chats-toggle").p(5).rounded(6).text_color(this.chatsMode ? t.accent : t.dim).when(this.chatsMode, (el) => el.bg(t.raised))
         .hover((st) => st.bg(t.hover).text_color(this.chatsMode ? t.accent : t.foreground))
         .tooltip(this.chatsMode ? withKey("Back to the sessions", "sessions.chats") : withKey("Chats with Claude", "sessions.chats"))
         .on_click((_e, cx) => { this.toggleChats(); cx.notify(); })
         .child(svg(ICON("chat")).size(14)))
-      .child(div().id("focus-toggle").p(5).rounded(6).text_color(focus ? t.accent : t.dim).when(focus, (el) => el.bg(t.raised))
-        .hover((st) => st.bg(t.hover).text_color(focus ? t.accent : t.foreground))
-        .tooltip(focus ? withKey("Stop focus mode", "sessions.focus") : `${withKey("Focus mode", "sessions.focus")}: only the sessions you added, sounds off`)
-        .on_click((_e, cx) => cx.spawn(async (cx) => { await this.focusPressed(); cx.notify(); }))
-        .child(svg(ICON("focus")).size(14)))
       .child(div().id("reviews-toggle").relative().p(5).rounded(6).text_color(this.reviewsMode ? t.accent : t.dim).when(this.reviewsMode, (el) => el.bg(t.raised))
         .hover((st) => st.bg(t.hover).text_color(this.reviewsMode ? t.accent : t.foreground))
         .tooltip(this.reviewsMode ? withKey("Back to the sessions", "sessions.reviews") : `${withKey("Reviews", "sessions.reviews")}${reviewsWaiting() ? `: ${reviewsWaiting()} waiting` : ""}`)

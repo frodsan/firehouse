@@ -29,7 +29,7 @@ Left to right:
 
 1. **Sidebar**, 296px wide, between 200px and 520px, background `chrome`, `#1f1e1d`. Top to bottom:
    - Brand row, 46px, the `sessions` mod with `brand`. It drags the window, and has the Herdr logo and title like Herdr's own header, with a command palette button and Hide the sidebar. While the sidebar is hidden, the tab bar shows a Show the sidebar button at its left.
-   - Header row, 34px, 14px icons in `dim`, `#85837b`. On the left: chats, focus mode, reviews with a 7px `accent` dot while pull requests wait, and one icon per sidebar extension. On the right: settings. An active icon is `accent`, `#d97757`, on `raised`, `#30302e`.
+   - Header row, 34px, 14px icons in `dim`, `#85837b`. On the left, as tabs with one always highlighted: all sessions, focus mode, chats, reviews with a 7px `accent` dot while pull requests wait, and one icon per sidebar extension. All sessions turns focus mode off, and Focus mode turns it on. The list title reads Focus while focus mode is on. On the right: settings. An active icon is `accent`, `#d97757`, on `raised`, `#30302e`.
    - The list, a stack of three children: sessions, chats and reviews. The sessions list shows first, under a "Sessions" heading with refresh, add a folder and new session buttons. Refresh asks git and GitHub now and spins until the pull requests come back.
    - Two 0px blocks: a background copy of `chats` and `custom-commands`.
    - Footer, 69px, `workspace-chrome` with its footer role: Settings and Add machine.
