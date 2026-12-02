@@ -1892,9 +1892,9 @@ export default class Sessions extends View {
           .child(svg(ICON("check")).size(13)),
       )
       .when(!shared("focus.on"), (el) => el.child(
-        div().id(`star-${s.id}`).flex_none().p(3).rounded(4).text_color(starred ? t.working : t.dim).when(!starred, this.reveal(`row-${s.id}`))
+        div().id(`star-${s.id}`).flex_none().p(3).rounded(4).text_color(starred ? t.accent : t.dim).when(!starred, this.reveal(`row-${s.id}`))
           .tooltip(starred ? "Remove from focus mode" : "Add to focus mode: it shows only these sessions")
-          .hover((st) => st.bg(t.raised).text_color(starred ? t.working : t.foreground))
+          .hover((st) => st.bg(t.raised).text_color(starred ? t.accent : t.foreground))
           .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
           .on_click((_e, cx) => { cx.stop_propagation(); star(s.id, !starred); cx.notify(); })
           .child(svg(ICON(starred ? "focus-fill" : "focus")).size(13)),
@@ -2416,7 +2416,7 @@ export default class Sessions extends View {
         h_flex().id("composer-focus").tooltip("Add the new session to focus mode").px(10).py(5).gap(6).items_center().rounded(7).text_size(12.5).cursor_pointer()
           .when(c.focus, (el) => el.bg(t.selected).text_color(t.foreground)).when(!c.focus, (el) => el.text_color(t.muted).hover((st) => st.bg(t.hover).text_color(t.foreground)))
           .on_click((_e, cx) => { c.focus = !c.focus; cx.notify(); })
-          .child(svg(ICON(c.focus ? "focus-fill" : "focus")).size(13).text_color(c.focus ? t.working : t.dim))
+          .child(svg(ICON(c.focus ? "focus-fill" : "focus")).size(13).text_color(c.focus ? t.accent : t.dim))
           .child("Focus")]))
       .child(div().flex_none().my(2).h(1).bg(t.border))
       .child(h_flex().id("composer-agent").gap(10).items_center().cursor_pointer()
