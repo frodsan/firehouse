@@ -15,7 +15,7 @@ Read ~/.config/herdr-app/AGENTS.md, then add this layout from its latest release
 
 ### Bug fixes
 
-- Fix: auto-fix waited for as long as a session stayed selected, even with Herdr in the background. Now it waits only while Herdr is in front, and at most 3 minutes.
+- Auto-fix waited for as long as a session stayed selected, even with Herdr in the background. Now it waits only while Herdr is in front, and at most 3 minutes.
 - Snoozed sessions are hidden in the sessions list too, not only in focus mode. They wait under Snoozed.
 
 ## 0.5.0 · 2026-12-02
