@@ -6,6 +6,12 @@ To update to the latest release, paste this into Claude Code:
 Read ~/.config/herdr-app/AGENTS.md, then add this layout from its latest release: https://github.com/frodsan/firehouse/releases/latest
 ```
 
+## Unreleased
+
+### Bug fixes
+
+- Update Firehouse no longer says an old version is the latest. It now reads the installed version each time, and says so when it cannot reach GitHub.
+
 ## 0.2.0 · 2026-12-02
 
 ### Enhancements

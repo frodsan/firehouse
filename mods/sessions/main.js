@@ -746,13 +746,30 @@ function updateVersion() {
 }
 // The gear shows a dot until the person updates or skips this version.
 const updateDot = () => Boolean(updateVersion()) && shared("firehouse.updateSkipped") !== updateVersion();
+// The latest release's version, or null when GitHub can't be reached. gh, when logged in, has a far higher
+// rate limit than curl without a login, which allows 60 requests an hour for each IP address.
 async function checkUpdate() {
-  const r = await exec("curl", ["-fsSL", "-H", "Accept: application/vnd.github+json", "https://api.github.com/repos/frodsan/firehouse/releases/latest"]).catch(() => null);
-  if (r?.code !== 0) return null;
-  let version = null;
-  try { version = String(JSON.parse(r.stdout).tag_name ?? "").replace(/^v/, "") || null; } catch { return null; }
+  const viaGh = await exec("gh", ["api", "repos/frodsan/firehouse/releases/latest", "-q", ".tag_name"]).catch(() => null);
+  let tag = viaGh?.code === 0 ? viaGh.stdout.trim() : "";
+  if (!tag) {
+    const r = await exec("curl", ["-fsSL", "-H", "Accept: application/vnd.github+json", "https://api.github.com/repos/frodsan/firehouse/releases/latest"]).catch(() => null);
+    if (r?.code !== 0) return null;
+    try { tag = String(JSON.parse(r.stdout).tag_name ?? ""); } catch { return null; }
+  }
+  const version = tag.replace(/^v/, "") || null;
   if (version) setShared("firehouse.latest", { version, at: Date.now() });
   return version;
+}
+
+// Saves the installed VERSION in firehouse.seenVersion. When it went up, the What's new dialog shows the changes.
+// It runs at start and before each update check, because an update that changes no mod file does not reload the mod.
+async function syncInstalledVersion(show = (since) => openWhatsNew(since)) {
+  const { version } = await readFirehouse();
+  if (!version) return;
+  const seen = shared("firehouse.seenVersion");
+  if (seen === version) return;
+  setShared("firehouse.seenVersion", version);
+  if (seen && newerVersion(version, seen)) show(seen);
 }
 // The git repo that holds the Firehouse layout, through its link, or the Herdr folder itself.
 async function configFolder() {
@@ -818,17 +835,10 @@ export default class Sessions extends View {
     });
     if (!shared("sessions.welcomed")) cx.timer.after(1500, () => { setShared("sessions.welcomed", true); openWelcome(); });
     // After an update, show what changed since the version this person last saw. A new install sees the welcome instead.
-    cx.spawn(async () => {
-      const { version } = await readFirehouse();
-      if (!version) return;
-      const seen = shared("firehouse.seenVersion");
-      if (seen === version) return;
-      setShared("firehouse.seenVersion", version);
-      if (seen && newerVersion(version, seen)) cx.timer.after(1500, () => openWhatsNew(seen));
-    });
+    cx.spawn(async () => syncInstalledVersion((since) => cx.timer.after(1500, () => openWhatsNew(since))));
     const updateDue = () => Date.now() - (shared("firehouse.latest")?.at ?? 0) > UPDATE_CHECK_MS;
     cx.timer.after(10000, () => { if (updateDue()) checkUpdate(); });
-    cx.timer.every(3600000, () => { if (updateDue()) checkUpdate(); });
+    cx.timer.every(3600000, () => { syncInstalledVersion(); if (updateDue()) checkUpdate(); });
     this.refreshGit(cx);
     cx.timer.every(2000, (cx) => {
       if (conf().focusMute !== this.focusMute) { this.focusMute = conf().focusMute; syncSounds(); }
@@ -2472,11 +2482,15 @@ export default class Sessions extends View {
   }
 
   // With a known newer release, the update dialog. Otherwise ask GitHub, and say so when this is the latest.
+  // Update Firehouse in the palette: always asks GitHub, then opens the update dialog or says why not.
   async openUpdate() {
-    const latest = updateVersion() ?? (await checkUpdate().then(() => updateVersion()));
+    await syncInstalledVersion();
+    const reached = await checkUpdate();
+    const latest = updateVersion();
     const installed = shared("firehouse.seenVersion");
     if (latest) return openWhatsNew(installed, latest);
-    notify({ title: installed ? `Firehouse ${installed} is the latest version` : "Could not check for updates", level: installed ? "success" : "warning", timeout: 4000 });
+    if (!reached) return notify({ title: "Could not reach GitHub to check for updates", body: "Firehouse tries again within the hour.", level: "warning", timeout: 5000 });
+    notify({ title: `Firehouse ${installed} is the latest version`, level: "success", timeout: 4000 });
   }
 
   initWhatsNew(cx) {
