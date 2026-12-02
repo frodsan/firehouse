@@ -368,7 +368,9 @@ export class PullRequestPanel {
         .child(div().flex_1().text_size(12.5).font_medium().text_color(t.foreground).child("Pull request"))
         .when(Boolean(c && this.loading.has(c.path)), (el) => el.child(svg("mods/sessions/assets/spinner.svg").size(12).spin(900).text_color(t.dim)))
         .child(div().id("pr-refresh").p(4).rounded(5).text_size(11.5).text_color(t.dim).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip("Refresh")
-          .on_click((_e, cx) => this.refresh(cx, true)).child("↻")),
+          .on_click((_e, cx) => this.refresh(cx, true)).child("↻"))
+        .child(div().id("pr-close").p(4).rounded(5).text_color(t.dim).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip("Close the panel")
+          .on_click(() => run("layout.hide", { id: "panel" })).child(svg("mods/workspace-chrome/x.svg").size(12))),
     ).child(v_flex().id("pr-body").flex_1().min_h(0).px(14).pb(18).overflow_y_scrollbar().child(child));
     if (!c) return frame(div().pt(14).text_size(12.5).text_color(t.dim).child("No session."));
     const entry = this.cache[c.path];

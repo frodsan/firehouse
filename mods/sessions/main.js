@@ -13,10 +13,11 @@ const CHATS_CWD = () => `${CHATS_DIR()}/workspace`;
 const isChatSpace = (s) => s.folder === CHATS_CWD() || Object.values(map("chats.space")).includes(s.id);
 // Chats and older Firehouse spaces run in folders under data/. They are not repos, so session lists skip them.
 const isSideSpace = (s) => isChatSpace(s) || String(s.folder ?? "").startsWith(`${appHome()}/data/`);
+// The pull requests the Reviews list counts as waiting: not drafts, not reviewed, not snoozed. The header dot and tooltip use it.
 const reviewsWaiting = () => {
   const settled = map("reviews.settled");
   const snoozed = map("reviews.snoozed");
-  return (shared("reviews.list")?.items ?? []).filter((pr) => !settled[pr.url] && !((snoozed[pr.url]?.until ?? 0) > Date.now() && (!snoozed[pr.url]?.head || snoozed[pr.url].head === pr.headRefOid))).length;
+  return (shared("reviews.list")?.items ?? []).filter((pr) => !pr.isDraft && !settled[pr.url] && !((snoozed[pr.url]?.until ?? 0) > Date.now() && (!snoozed[pr.url]?.head || snoozed[pr.url].head === pr.headRefOid))).length;
 };
 function snoozeStore(menu, until) {
   const all = { ...map(menu.store) };

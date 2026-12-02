@@ -6,6 +6,16 @@ To update to the latest release, paste this into Claude Code:
 Read ~/.config/herdr-app/AGENTS.md, then add this layout from its latest release: https://github.com/frodsan/firehouse/releases/latest
 ```
 
+## Unreleased
+
+### Enhancements
+
+- The pull request panel has a close button next to Refresh.
+
+### Bug fixes
+
+- The Reviews tab no longer shows a dot when only drafts wait for your review.
+
 ## 0.4.0 · 2026-12-02
 
 ### Enhancements
