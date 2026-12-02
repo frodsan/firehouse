@@ -6,6 +6,12 @@ To update to the latest release, paste this into Claude Code:
 Read ~/.config/herdr-app/AGENTS.md, then add this layout from its latest release: https://github.com/frodsan/firehouse/releases/latest
 ```
 
+## Unreleased
+
+### Bug fixes
+
+- Snoozed sessions are hidden in the sessions list too, not only in focus mode. They wait under Snoozed.
+
 ## 0.5.0 · 2026-12-02
 
 ### Enhancements

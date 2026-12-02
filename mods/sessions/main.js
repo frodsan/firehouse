@@ -2078,7 +2078,8 @@ export default class Sessions extends View {
     const shown = all.filter((r) => !hidden(r.s.id, now));
     const snoozedCount = all.filter((r) => map("focus.starred")[r.s.id] && snoozed(r.s.id, now)).length;
     const workingRows = focus && conf().focusWorking ? shown.filter((r) => r.s.status === "working" && !pinned(r.s.id)) : [];
-    const listed = focus ? shown.filter((r) => !workingRows.includes(r)) : all;
+    // Snoozed sessions are out of the list, focus mode or not, and wait under Snoozed at the end.
+    const listed = focus ? shown.filter((r) => !workingRows.includes(r)) : all.filter((r) => !snoozed(r.s.id, now));
     const folders = [...new Set([...listed.map((r) => r.folderKey), ...(focus ? [] : (shared("sessions.folders") ?? []))])].sort((a, b) => byName(base(JSON.parse(a)[1]), base(JSON.parse(b)[1])));
     const banner = focus
       ? h_flex().mx(8).mb(2).px(10).py(6).flex_none().items_center().rounded(8).bg(t.raised).text_size(12).text_color(t.muted)
@@ -2111,7 +2112,7 @@ export default class Sessions extends View {
       .child(v_flex().flex_1().min_h(0).px(8).pb(14).overflow_y_scrollbar()
         .children(folders.flatMap((key) => this.folder(key, rows.filter((r) => r.folderKey === key), t)))
         .when(focus, (el) => el.children(this.workingList(workingRows, t)))
-        .when(focus, (el) => el.children(this.snoozedList(all, t)))
+        .children(this.snoozedList(all, t))
         .children(this.archiveList(t)));
   }
 
