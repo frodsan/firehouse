@@ -72,6 +72,8 @@ function setMerge(url, on) {
 }
 const merging = (entry) => ["pending", "queue", "auto"].includes(entry?.merge);
 const findPr = (url) => items().find((p) => p.url === url) ?? settledReviews()[url]?.pr ?? watched()[url]?.pr ?? null;
+// The first pull request the list shows as waiting, for when nothing is selected. Null when you are all caught up.
+const firstWaiting = () => nextWaiting(null);
 
 const WATCH_FIELDS = `id title state isDraft mergeable mergeStateStatus reviewDecision isMergeQueueEnabled isInMergeQueue autoMergeRequest { enabledAt } baseRefName
   repository { nameWithOwner defaultBranchRef { name } } commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }`;
@@ -220,6 +222,7 @@ function nextWaiting(url) {
 
 function selectReview(url) {
   setShared("reviews.selected", url);
+  setShared("reviews.selectedAt", Date.now());
   run("layout.select", { stack: "views", child: "reviews-view" });
 }
 
@@ -507,7 +510,9 @@ export default class Reviews extends View {
       .when(Boolean(data?.error), (el) => el.child(div().flex_none().px(14).pb(4).text_size(11).text_color(t.blocked).child(data?.error ?? "")))
       .child(v_flex().id("reviews-list").flex_1().min_h(0).px(8).pb(14).gap(2).overflow_y_scrollbar()
         .when(!data, (el) => el.child(div().px(8).py(8).text_size(12.5).text_color(t.dim).child("Asking GitHub…")))
-        .when(Boolean(data) && waiting.length === 0, (el) => el.child(div().px(8).py(8).text_size(12.5).text_color(t.dim).child("No reviews waiting for you.")))
+        .when(Boolean(data) && waiting.length === 0, (el) => el.child(v_flex().px(8).py(8).gap(2)
+          .child(h_flex().gap(6).items_center().text_size(12.5).text_color(t.muted).child(svg(SICON("check")).size(12).text_color(t.done)).child("All caught up"))
+          .child(div().pl(18).text_size(11.5).text_color(t.dim).child(`Checked ${ago(new Date(data.at).toISOString())} ago · every ${Math.round(refreshMs() / 60000)} min`))))
         .children(this.repoGroups(waiting, row, t))
         .children(this.folded("watching", "mods/workspace-chrome/pin.svg", "Watching", following.map(watchRow), t, true))
         .children(this.folded("drafts", ICON("pr-draft"), "Drafts", drafts.map((pr) => row(pr)), t))
@@ -1230,6 +1235,8 @@ export default class Reviews extends View {
         this.previews?.delete("review");
         this.finishing = false;
         this.reviewEvent = null;
+        // After the last approval there is nothing left to show, so the main area shows All caught up.
+        if (event === "APPROVE" && !next) setShared("reviews.selected", null);
         if (next) {
           selectReview(next.url);
           notify({ title: `Approved ${base(pr.repo)}#${pr.number}`, body: `Next: ${next.title}`, level: "success", timeout: 3000 });
@@ -1398,9 +1405,27 @@ export default class Reviews extends View {
       .child(svg(ICON(icon)).size(13)).child(label);
   }
 
+  // The main area when nothing waits for your review: a calm summary instead of an old pull request.
+  caughtUp(t) {
+    const data = shared("reviews.list");
+    const today = new Date(); today.setHours(0, 0, 0, 0);
+    const reviewed = Object.values(settledReviews()).filter((e) => e.at >= today.getTime() && ["approved", "commented", "changes requested"].includes(e.reason)).length;
+    const drafts = items().filter((p) => p.isDraft && !settledReviews()[p.url]).length;
+    const watching = Object.values(watched()).filter((e) => !e.remove).length;
+    const line = (text) => div().text_size(12.5).text_color(t.muted).child(text);
+    return v_flex().flex_1().items_center().justify_center().gap(10).text_color(t.dim)
+      .child(svg(SICON("check")).size(26).text_color(t.done))
+      .child(div().text_size(15).font_medium().text_color(t.foreground).child("All caught up"))
+      .child(v_flex().items_center().gap(4)
+        .when(reviewed > 0, (el) => el.child(line(`You reviewed ${reviewed} ${reviewed === 1 ? "pull request" : "pull requests"} today.`)))
+        .when(drafts > 0, (el) => el.child(line(`${drafts} ${drafts === 1 ? "draft asks" : "drafts ask"} for your review. ${drafts === 1 ? "It shows" : "They show"} here when ready.`)))
+        .when(watching > 0, (el) => el.child(line(`You watch ${watching} ${watching === 1 ? "pull request" : "pull requests"} until ${watching === 1 ? "it merges" : "they merge"}.`)))
+        .when(Boolean(data?.at), (el) => el.child(div().text_size(11.5).text_color(t.dim).child(`Checked ${ago(new Date(data.at).toISOString())} ago. Firehouse checks every ${Math.round(refreshMs() / 60000)} min.`))))
+      .child(this.button(t, "caught-up-refresh", "refresh", isRefreshing() ? "Checking…" : "Check now", () => { if (!isRefreshing()) setShared("reviews.refresh", Date.now()); }));
+  }
+
   detail(t, pr, cx) {
-    if (!pr) return v_flex().flex_1().items_center().justify_center().gap(6).text_color(t.dim).text_size(13)
-      .child(svg(ICON("pr-open")).size(22)).child("Pick a pull request on the left.");
+    if (!pr) return this.caughtUp(t);
     const body = dropEmptySections(plainBody(pr.body));
     this.repo = pr.repo;
     this.pr = pr;
@@ -1437,7 +1462,12 @@ export default class Reviews extends View {
     if (props()?.menu) return this.renderMenu();
     if (!props()?.view) return this.renderList();
     const t = theme();
-    const pr = findPr(shared("reviews.selected")) ?? items()[0] ?? null;
+    // A selected pull request that still waits always shows. A reviewed or watched one shows for 30 minutes after
+    // you click it; after that the next one that waits shows, or All caught up.
+    const url = shared("reviews.selected");
+    const live = items().find((p) => p.url === url && !settledReviews()[p.url]) ?? null;
+    const recent = Date.now() - (shared("reviews.selectedAt") ?? 0) < 30 * 60000;
+    const pr = live ?? (recent ? findPr(url) : null) ?? firstWaiting();
     if (pr?.url !== this.shown) { this.shown = pr?.url ?? null; this.toggled = new Set(); this.fileFilter = null; }
     return h_flex().size_full().min_h(0).bg(t.background).text_color(t.foreground).child(this.detail(t, pr, cx));
   }
