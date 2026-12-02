@@ -206,6 +206,18 @@ function linkRefs(markdown, repo) {
     (_m, before, other, number) => `${before}[${other ? `${other}#` : "#"}${number}](https://github.com/${other ?? repo}/pull/${number})`))).join("");
 }
 
+// The pull requests the list shows as waiting, in its order: by repo name, then as GitHub listed them.
+// After the review of `url`, the next one to show: the one after it, or the first when it was last.
+function nextWaiting(url) {
+  const settled = settledReviews();
+  const waiting = items().filter((pr) => !settled[pr.url] && !isSnoozed(pr) && !pr.isDraft);
+  const ordered = waiting.map((pr, i) => ({ pr, i })).sort((a, b) => base(a.pr.repo).localeCompare(base(b.pr.repo), undefined, { sensitivity: "base" }) || a.i - b.i).map((e) => e.pr);
+  const at = ordered.findIndex((pr) => pr.url === url);
+  const rest = ordered.filter((pr) => pr.url !== url);
+  if (!rest.length) return null;
+  return at < 0 ? rest[0] : rest[at % rest.length];
+}
+
 function selectReview(url) {
   setShared("reviews.selected", url);
   run("layout.select", { stack: "views", child: "reviews-view" });
@@ -1210,12 +1222,17 @@ export default class Reviews extends View {
           await this.gql("mutation($p: ID!, $c: GitObjectID!, $e: PullRequestReviewEvent!, $b: String) { addPullRequestReview(input: { pullRequestId: $p, commitOID: $c, event: $e, body: $b }) { pullRequestReview { id } } }", { p: details.prId, c: pr.headRefOid, e: event, b: body });
         }
         const reason = { APPROVE: "approved", REQUEST_CHANGES: "changes requested", COMMENT: "commented" }[event];
+        // An approval moves on to the next pull request that waits for you, when there is one.
+        const next = event === "APPROVE" ? nextWaiting(pr.url) : null;
         if (event === "APPROVE") setShared("reviews.settled", { ...settledReviews(), [pr.url]: { pr, reason, at: Date.now() } });
         this.reviewBody.set_value("");
         this.previews?.delete("review");
         this.finishing = false;
         this.reviewEvent = null;
-        this.reload(pr);
+        if (next) {
+          selectReview(next.url);
+          notify({ title: `Approved ${base(pr.repo)}#${pr.number}`, body: `Next: ${next.title}`, level: "success", timeout: 3000 });
+        } else this.reload(pr);
       } catch (error) {
         this.postError = { where: "review", text: error.message };
       }
@@ -1327,9 +1344,10 @@ export default class Reviews extends View {
     if (details.error) return v_flex().gap(8).child(heading(`Files (${pr.changedFiles})`)).child(div().text_size(12.5).text_color(t.blocked).child(details.error));
     const mine = details.files.filter((file) => file.mine);
     const unresolved = details.files.filter((file) => (file.threads ?? []).some((th) => !th.resolved));
-    const filter = this.fileFilter ?? (details.hasRules ? "mine" : "all");
+    // Yours first when the repo has CODEOWNERS and some changed files are yours. Otherwise All.
+    const filter = this.fileFilter ?? (details.hasRules && mine.length > 0 ? "mine" : "all");
     const files = filter === "mine" ? mine : filter === "unresolved" ? unresolved : details.files;
-    const hint = !details.hasRules && filter === "all" ? "This repo has no CODEOWNERS, so all files show." : files.length ? null
+    const hint = !details.hasRules && filter === "all" ? "This repo has no CODEOWNERS, so all files show." : !this.fileFilter && filter === "all" ? "None of the changed files are yours, so all files show." : files.length ? null
       : filter === "mine" ? "None of these files belong to you or your teams." : filter === "unresolved" ? "No unresolved comments." : null;
     const fileRow = (file) => {
       const byDefault = !file.viewed;
