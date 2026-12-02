@@ -33,6 +33,8 @@ const prInterval = () => {
 };
 const REVIEW_CHECK_MS = 2 * 60000;
 const AUTO_FIX_MS = 2 * 60000;
+// How long auto-fix waits while you are in the session, before it sends the round anyway.
+const OFFER_WAIT_MS = 3 * 60000;
 // What auto-fix decided for a session on its last pass, so the panel and the sidebar can say why it waits.
 // pr.autoFixWhy: { [space id]: { state: "watching" | "waiting" | "fixing", text, at } }.
 // pr.autoFixRounds: { [space id]: the last 5 rounds, newest first: { at, what, result?, done? } }.
@@ -1501,7 +1503,11 @@ export default class Sessions extends View {
           continue;
         }
         if (config.kick) { const { kick, ...rest } = map("pr.autoFix")[id] ?? {}; setShared("pr.autoFix", { ...map("pr.autoFix"), [id]: rest }); }
-        const offering = space.active && id !== now;
+        // You look at the session only while it is selected and Herdr is the app in front. Then auto-fix waits,
+        // so a round does not land in the middle of your message, but at most OFFER_WAIT_MS.
+        this.offerSince ??= {};
+        const looking = space.active && id !== now && Boolean(window()?.active);
+        if (!looking) delete this.offerSince[id];
         if (map("pr.autoFixStatus")[id]?.state === "needs_you" || config.paused) continue;
         const row = this.info(space, ps);
         if (!row.g) { setFixWhy(id, "waiting", "This session is not in a git repository."); continue; }
@@ -1538,11 +1544,14 @@ export default class Sessions extends View {
         }
         const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
         const summary = [conflict ? "conflicts" : "", checks.length ? count(checks.length, "failing check", "failing checks") : "", threads.length ? count(threads.length, "comment", "comments") : ""].filter(Boolean).join(", ");
-        if (offering) {
+        if (looking) this.offerSince[id] ??= Date.now();
+        if (looking && Date.now() - this.offerSince[id] < OFFER_WAIT_MS) {
           this.setAutoFixOffer(id, { summary, head: state.headRefOid });
-          setFixWhy(id, "waiting", `You are in this session, so it waits to fix ${summary}. Run now starts it.`);
+          const left = Math.max(1, Math.ceil((this.offerSince[id] + OFFER_WAIT_MS - Date.now()) / 60000));
+          setFixWhy(id, "waiting", `You are in this session, so it waits up to ${left} min to fix ${summary}. Run now starts it.`);
           continue;
         }
+        delete this.offerSince[id];
         this.setAutoFixOffer(id, null);
         if (conflict) handled.add(`conflict:${state.headRefOid}`);
         for (const x of checks) handled.add(x.key);
