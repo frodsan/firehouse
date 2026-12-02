@@ -8,6 +8,11 @@ Read ~/.config/herdr-app/AGENTS.md, then add this layout from its latest release
 
 ## Unreleased
 
+### Enhancements
+
+- Focus mode is now a filter button in the Sessions heading, next to Refresh, instead of its own tab.
+- The Working group folds working sessions in the full list too. Turn it off in Firehouse settings, under Sessions.
+
 ### Bug fixes
 
 - Snoozed sessions are hidden in the sessions list too, not only in focus mode. They wait under Snoozed.

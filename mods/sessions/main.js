@@ -2077,9 +2077,10 @@ export default class Sessions extends View {
     const all = sp.map((s) => this.info(s, ps));
     const shown = all.filter((r) => !hidden(r.s.id, now));
     const snoozedCount = all.filter((r) => map("focus.starred")[r.s.id] && snoozed(r.s.id, now)).length;
-    const workingRows = focus && conf().focusWorking ? shown.filter((r) => r.s.status === "working" && !pinned(r.s.id)) : [];
+    // The Working group folds sessions where Claude works, in the full list and in focus mode. A setting turns it off.
+    const workingRows = conf().focusWorking ? shown.filter((r) => r.s.status === "working" && !pinned(r.s.id) && !snoozed(r.s.id, now)) : [];
     // Snoozed sessions are out of the list, focus mode or not, and wait under Snoozed at the end.
-    const listed = focus ? shown.filter((r) => !workingRows.includes(r)) : all.filter((r) => !snoozed(r.s.id, now));
+    const listed = (focus ? shown : all.filter((r) => !snoozed(r.s.id, now))).filter((r) => !workingRows.includes(r));
     const folders = [...new Set([...listed.map((r) => r.folderKey), ...(focus ? [] : (shared("sessions.folders") ?? []))])].sort((a, b) => byName(base(JSON.parse(a)[1]), base(JSON.parse(b)[1])));
     const banner = focus
       ? h_flex().mx(8).mb(2).px(10).py(6).flex_none().items_center().rounded(8).bg(t.raised).text_size(12).text_color(t.muted)
@@ -2090,14 +2091,20 @@ export default class Sessions extends View {
     const empty = focus && listed.length === 0
       ? v_flex().px(16).py(14).gap(6).text_size(12.5).text_color(t.muted)
           .child(div().child(workingRows.length ? `Claude is working in all ${workingRows.length === 1 ? "of your focus session" : `${workingRows.length} focus sessions`}. They come back here when Claude finishes.` : snoozedCount ? `All ${snoozedCount} focus ${snoozedCount === 1 ? "session is" : "sessions are"} snoozed.` : "Nothing to focus on."))
-          .child(div().text_size(11.5).text_color(t.dim).child("Add sessions with the 💡 on their row. Snoozed sessions come back on their own."))
+          .child(div().text_size(11.5).text_color(t.dim).child("Pick sessions with the fire on their row, or with Focus in the right-click menu. Snoozed sessions come back on their own."))
       : null;
     const rows = listed;
     this.visibleOrder = [];
     const button = (id, tip, icon, onClick) => div().id(id).p(4).rounded(6).text_color(t.dim).cursor_pointer()
       .hover((st) => st.bg(t.hover).text_color(t.foreground)).tooltip(tip).on_click(onClick).child(svg(ICON(icon)).size(13));
     const heading = h_flex().flex_none().px(14).pt(4).pb(8).gap(2).items_center()
-      .child(div().flex_1().text_size(12.5).font_medium().text_color(t.foreground).child(shared("focus.on") ? "Focus" : "Sessions"))
+      .child(div().flex_1().text_size(12.5).font_medium().text_color(t.foreground).child("Sessions"))
+      // Focus mode is a filter on this list: only the sessions you picked.
+      .child(div().id("focus-filter").p(4).rounded(6).cursor_pointer().text_color(focus ? t.accent : t.dim).when(focus, (el) => el.bg(t.raised))
+        .hover((st) => st.bg(t.hover).text_color(focus ? t.accent : t.foreground))
+        .tooltip(focus ? withKey("Show all sessions", "sessions.focus") : `${withKey("Focus mode", "sessions.focus")}: only the sessions you picked`)
+        .on_click((_e, cx) => cx.spawn(async (cx) => { await setFocus(!focus); cx.notify(); }))
+        .child(svg(ICON("focus")).size(13)))
       .child(div().id("sessions-refresh").p(4).rounded(6).text_color(t.dim).cursor_pointer()
         .hover((st) => st.bg(t.hover).text_color(t.foreground)).tooltip(this.manualRefresh ? "Refreshing…" : "Refresh")
         .on_click((_e, cx) => this.refreshNow(cx))
@@ -2111,7 +2118,7 @@ export default class Sessions extends View {
       .when(Boolean(empty), (el) => el.child(empty))
       .child(v_flex().flex_1().min_h(0).px(8).pb(14).overflow_y_scrollbar()
         .children(folders.flatMap((key) => this.folder(key, rows.filter((r) => r.folderKey === key), t)))
-        .when(focus, (el) => el.children(this.workingList(workingRows, t)))
+        .children(this.workingList(workingRows, t))
         .children(this.snoozedList(all, t))
         .children(this.archiveList(t)));
   }
@@ -2120,18 +2127,14 @@ export default class Sessions extends View {
   renderHeader() {
     const t = theme();
     const focus = Boolean(shared("focus.on"));
-    // Sessions and Focus are tabs like Chats and Reviews: one of them is always the highlighted one.
+    // Sessions, Chats and Reviews are tabs: one of them is always the highlighted one. Focus mode is a filter on Sessions.
     const onList = !this.chatsMode && !this.reviewsMode && this.activeView() === "work";
     const tab = (id, icon, on, tooltip, onClick) => div().id(id).p(5).rounded(6).text_color(on ? t.accent : t.dim).when(on, (el) => el.bg(t.raised))
       .hover((st) => st.bg(t.hover).text_color(on ? t.accent : t.foreground)).tooltip(tooltip)
       .on_click((_e, cx) => cx.spawn(async (cx) => { await onClick(); cx.notify(); }))
       .child(svg(ICON(icon)).size(14));
     return h_flex().w_full().h(34).pl(10).pr(8).flex_none().items_center().gap(4).text_size(12).text_color(t.dim)
-      .child(tab("sessions-tab", "list", onList && !focus, withKey("All sessions", "sessions.list"), async () => { this.showView("work"); if (focus) await setFocus(false); }))
-      .child(tab("focus-tab", "focus", onList && focus, `${withKey("Focus mode", "sessions.focus")}: only the sessions you added, sounds off`, async () => {
-        this.showView("work");
-        if (!focus) await setFocus(true);
-      }))
+      .child(tab("sessions-tab", "list", onList, withKey("Sessions", "sessions.list"), async () => { this.showView("work"); run("layout.select", { stack: "sidebar-lists", child: "sessions" }); }))
       .child(div().id("chats-toggle").p(5).rounded(6).text_color(this.chatsMode ? t.accent : t.dim).when(this.chatsMode, (el) => el.bg(t.raised))
         .hover((st) => st.bg(t.hover).text_color(this.chatsMode ? t.accent : t.foreground))
         .tooltip(this.chatsMode ? withKey("Back to the sessions", "sessions.chats") : withKey("Chats with Claude", "sessions.chats"))

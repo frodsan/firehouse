@@ -199,9 +199,10 @@ export default class Settings extends View {
         .child(group("Merge when ready",
           row("Start queuing at", "Herdr adds approved, green pull requests to the merge queue only during these hours, in your local time. Outside them, they wait.", chips("mergeFromHour", [6, 7, 8, 9, 10].map((h) => [h, `${h}:00`]))),
           row("Stop queuing at", "Pull requests already in the queue still merge after this time. Repos without a merge queue use GitHub auto-merge, which merges at any time.", chips("mergeToHour", [15, 16, 17, 18, 19, 20].map((h) => [h, `${h}:00`])))))
+        .child(group("Sessions",
+          row("Working group", "Folds the sessions where Claude is working into their own group, in the full list and in focus mode.", onOff("focusWorking"))))
         .child(group("Focus mode",
-          row("Mute sounds", "When on, blocked sessions you can see still make a sound.", onOff("focusMute")),
-          row("Working group", "Shows the focus sessions where Claude is working in their own group.", onOff("focusWorking"))))
+          row("Mute sounds", "When on, blocked sessions you can see still make a sound.", onOff("focusMute"))))
         .child(group("Snooze",
           row("Wake-up time for Tomorrow and Next week", "Next week is the coming Monday.", chips("tomorrowHour", [6, 7, 8, 9, 10].map((h) => [h, `${h}:00`])))))
         .child(group("Reviews",
