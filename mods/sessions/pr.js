@@ -416,7 +416,13 @@ export class PullRequestPanel {
       .child(div().max_w(260).text_size(12).text_center().text_color(t.muted).child(hint));
     if (!c) return frame(empty("pr-open", "No session", "Select a session to see its pull request."));
     const entry = this.cache[c.path];
-    if (this.error[c.path] && !entry) return frame(div().pt(14).text_size(12.5).text_color(t.blocked).child(this.error[c.path]));
+    // Plain words for the usual reasons there is no pull request to load, in the same centered note.
+    const error = this.error[c.path];
+    if (error && !entry) {
+      if (/not a git repository/i.test(error)) return frame(empty("folder-plus", "Not a git repository", "This session's folder isn't a git repo, so it has no pull request. Start the session in a repo, or run git init in its folder."));
+      if (/no git remotes found|none of the git remotes/i.test(error)) return frame(empty("pr-open", "No GitHub remote", "This repo isn't on GitHub yet. Push it to a GitHub repo to open a pull request."));
+      return frame(empty("pr-open", "Couldn't load the pull request", error));
+    }
     if (!entry) return frame(div().pt(14).text_size(12.5).text_color(t.dim).child("Loading…"));
     const s = entry.status;
     if (!s) {
