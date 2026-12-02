@@ -16,6 +16,7 @@ Read ~/.config/herdr-app/AGENTS.md, then add this layout from its latest release
 
 ### Bug fixes
 
+- Removing a session in its own worktree now deletes the worktree too, so it no longer stays on disk forever. A worktree with uncommitted changes or commits not on GitHub stays.
 - A pull request you already reviewed no longer stays in Reviews while GitHub's search lags behind. It moves to Recently reviewed.
 
 ## 0.6.0 · 2026-12-02

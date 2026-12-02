@@ -1238,6 +1238,19 @@ export default class Sessions extends View {
     if (command === "forget-settled") return cx.spawn(async (cx) => this.forgetPending(cx));
     if (command === "new-chat") return run("chats.new");
     if (command === "chats") return this.toggleChats();
+    if (command === "remove-confirmed") {
+      const job = shared("sessions.removeAsk");
+      setShared("sessions.removeAsk", null);
+      if (!job?.entry || Date.now() - job.at > 10 * 60000) return;
+      const e = job.entry;
+      run("space.close", { id: e.id, confirmed: true });
+      return cx.spawn(async (cx) => {
+        // The same safe removal as the settled cleanup: it keeps a worktree with work that is not on GitHub yet.
+        const kept = await cleanUpSettled({ key: `remove-${e.id}`, cwd: e.top, claude: null }, false).catch((err) => String(err?.message ?? err));
+        if (kept) notify({ title: `Kept the worktree of “${e.name}”`, body: `It has ${kept}. It is in ${e.top}.`, level: "warning", timeout: 8000 });
+        cx.notify();
+      });
+    }
     if (command === "list") { run("layout.show", { id: "sidebar" }); this.showView("work"); if (shared("focus.on")) return cx.spawn(async (cx) => { await setFocus(false); cx.notify(); }); return; }
     if (command === "reviews") return this.toggleReviews();
     if (command === "checkout-pr") return this.checkoutPr(cx);
@@ -1866,7 +1879,7 @@ export default class Sessions extends View {
   }
 
   entry(row) {
-    return { id: row.s.id, name: row.name, folderKey: row.folderKey, cwd: place(row.s, panes()), branch: row.g?.branch ?? null, pr: row.pr, root: row.g?.root ?? null, machine: row.s.machine ?? null };
+    return { id: row.s.id, name: row.name, folderKey: row.folderKey, cwd: place(row.s, panes()), branch: row.g?.branch ?? null, pr: row.pr, root: row.g?.root ?? null, top: row.g?.top ?? null, machine: row.s.machine ?? null };
   }
 
   openMenu(row) {
@@ -2751,6 +2764,17 @@ export default class Sessions extends View {
       .when(Boolean(membership[id]), (el) => el.child(item("unsection", "Remove from section", () => moveTo(id, null), "mods/workspace-chrome/minus.svg")))
       .child(line())
       .child(item("rename", "Rename", () => run("space.rename", { id }), "mods/workspace-chrome/square-pen.svg"))
-      .child(item("remove", "Remove", () => confirmRemove("Remove session?", `Herdr closes “${spaces().find((sp) => sp.id === id)?.name ?? "this session"}” and its terminals. The worktree, the branch and the Claude conversation stay.`, "space.close", { id, confirmed: true }), "mods/workspace-chrome/x.svg"));
+      .child(item("remove", "Remove", () => {
+        // A session in its own worktree also deletes that worktree, so removed sessions don't leave them behind.
+        // The confirm dialog runs sessions.remove-confirmed, which reads the session from sessions.removeAsk.
+        const e = p.menu.entry;
+        const worktree = Boolean(e?.top && e?.root) && e.top.replace(/\/+$/, "") !== e.root.replace(/\/+$/, "");
+        if (worktree) {
+          setShared("sessions.removeAsk", { entry: e, at: Date.now() });
+          confirmRemove("Remove session?", `Herdr closes “${e.name}” and deletes its worktree. The branch stays. A worktree with uncommitted changes or commits that are not on GitHub stays too.`, "sessions.remove-confirmed", {});
+          return;
+        }
+        confirmRemove("Remove session?", `Herdr closes “${spaces().find((sp) => sp.id === id)?.name ?? "this session"}” and its terminals. The branch and the Claude conversation stay.`, "space.close", { id, confirmed: true });
+      }, "mods/workspace-chrome/x.svg"));
   }
 }
