@@ -13,6 +13,7 @@ const refreshMs = () => (conf().reviewsRefreshMinutes ?? 5) * 60000;
 const inMergeHours = () => { const h = new Date().getHours(); return h >= (conf().mergeFromHour ?? 8) && h < (conf().mergeToHour ?? 17); };
 
 const REVIEWS_QUERY = `query {
+  viewer { login }
   search(query: "is:pr is:open archived:false user-review-requested:@me sort:updated-desc", type: ISSUE, first: 50) {
     nodes { ... on PullRequest {
       number title url isDraft createdAt updatedAt body additions deletions changedFiles headRefName baseRefName headRefOid reviewDecision
@@ -344,7 +345,9 @@ export default class Reviews extends View {
           setShared("reviews.list", { ...(data ?? { items: [] }), at: Date.now(), error: "Could not load review requests. Is gh logged in?" });
           return;
         }
-        const list = (JSON.parse(r.stdout).data?.search?.nodes ?? []).filter((n) => n?.url).map((n) => ({
+        const parsed = JSON.parse(r.stdout).data ?? {};
+        const me = parsed.viewer?.login ?? null;
+        const found = (parsed.search?.nodes ?? []).filter((n) => n?.url).map((n) => ({
           number: n.number, title: n.title, url: n.url, isDraft: n.isDraft, createdAt: n.createdAt, updatedAt: n.updatedAt, body: n.body,
           additions: n.additions, deletions: n.deletions, changedFiles: n.changedFiles, headRefName: n.headRefName, baseRefName: n.baseRefName,
           headRefOid: n.headRefOid, reviewDecision: n.reviewDecision, author: n.author?.login ?? "ghost", authorName: n.author?.name || null,
@@ -353,6 +356,10 @@ export default class Reviews extends View {
           requested: (n.reviewRequests?.nodes ?? []).map((q) => ({ name: q.requestedReviewer?.login ?? (q.requestedReviewer?.slug ? `team ${q.requestedReviewer.slug}` : null), owner: Boolean(q.asCodeOwner) })).filter((q) => q.name),
           ci: n.commits.nodes[0]?.commit.statusCheckRollup?.state ?? null,
         }));
+        // GitHub's search can lag: a pull request you just reviewed may still show as asking you. With no open
+        // request for you and a review of yours, it counts as reviewed.
+        const reviewedAlready = (pr) => Boolean(me) && !pr.requested.some((q) => q.name === me) && pr.reviews.some((v) => v.author === me);
+        const list = found.filter((pr) => !reviewedAlready(pr));
         const open = new Set(list.map((pr) => pr.url));
         const fetchedAt = Date.now();
         const settled = { ...settledReviews() };
@@ -370,6 +377,11 @@ export default class Reviews extends View {
             const reason = node.state === "MERGED" ? "merged" : node.state === "CLOSED" ? "closed" : mine === "APPROVED" ? "approved" : mine === "CHANGES_REQUESTED" ? "changes requested" : mine === "COMMENTED" ? "commented" : "no longer requested";
             settled[pr.url] = { pr, reason, at: fetchedAt };
           });
+        }
+        for (const pr of found.filter(reviewedAlready)) {
+          if (settled[pr.url]) continue;
+          const mine = pr.reviews.find((v) => v.author === me)?.state;
+          settled[pr.url] = { pr, reason: mine === "APPROVED" ? "approved" : mine === "CHANGES_REQUESTED" ? "changes requested" : "commented", at: fetchedAt };
         }
         setShared("reviews.settled", settled);
         const snoozed = shared(SNOOZED) ?? {};
@@ -901,7 +913,7 @@ export default class Reviews extends View {
     const bar = h_flex()
       .child(card("checks", "Checks", checkNote, c.failing ? t.ansi1 : null, segments([[c.passed, t.done], [c.pending, t.working], [c.failing, t.ansi1]]), () => { this.tab = "checks"; localStorage.setItem("tab", "checks"); }))
       .child(div().w(1).h_full().flex_none().bg(t.border))
-      .child(card("comments", "Comments", threadNote, open ? t.working : null, segments([[threads.length - open, t.done], [open, t.working]]), () => { this.tab = "files"; localStorage.setItem("tab", "files"); this.fileFilter = open ? "unresolved" : this.fileFilter; this.toggled = new Set(); }, threads.length ? `${threads.length - open} resolved, ${open} unresolved` : null))
+      .child(card("comments", "Comments", threadNote, null, segments([[threads.length - open, t.done], [open, t.dim]]), () => { this.tab = "files"; localStorage.setItem("tab", "files"); this.fileFilter = open ? "unresolved" : this.fileFilter; this.toggled = new Set(); }, threads.length ? `${threads.length - open} resolved, ${open} unresolved` : null))
       .child(div().w(1).h_full().flex_none().bg(t.border))
       .child(card("approvals", "Approvals", approvalNote, changes ? t.blocked : null, segments([[approved, t.done], [changes, t.blocked], [missing, t.dim]]), () => { this.approvalsOpen = !this.approvalsOpen; }));
     const label = { APPROVED: ["approved", t.done, "check"], CHANGES_REQUESTED: ["requested changes", t.blocked, "x"], COMMENTED: ["left a comment", t.dim, "overview"], DISMISSED: ["had a review dismissed", t.dim, null] };
