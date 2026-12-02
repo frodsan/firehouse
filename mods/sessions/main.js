@@ -2378,11 +2378,11 @@ export default class Sessions extends View {
         choice("where-worktree", "New worktree", c.where === "worktree", () => { c.where = "worktree"; c.whereTouched = true; }),
         choice("where-main", "Main checkout", c.where === "main", () => { c.where = "main"; c.whereTouched = true; }),
         div().w(10),
-        h_flex().id("composer-focus").px(10).py(5).gap(6).items_center().rounded(7).text_size(12.5).cursor_pointer()
+        h_flex().id("composer-focus").tooltip("Add the new session to focus mode").px(10).py(5).gap(6).items_center().rounded(7).text_size(12.5).cursor_pointer()
           .when(c.focus, (el) => el.bg(t.selected).text_color(t.foreground)).when(!c.focus, (el) => el.text_color(t.muted).hover((st) => st.bg(t.hover).text_color(t.foreground)))
           .on_click((_e, cx) => { c.focus = !c.focus; cx.notify(); })
           .child(svg(ICON(c.focus ? "bulb-fill" : "bulb")).size(13).text_color(c.focus ? t.working : t.dim))
-          .child("Add to focus mode")]))
+          .child("Focus")]))
       .child(div().flex_none().my(2).h(1).bg(t.border))
       .child(h_flex().id("composer-agent").gap(10).items_center().cursor_pointer()
         .on_click((_e, cx) => { this.agentOpen = !agentOpen; cx.notify(); })
@@ -2616,7 +2616,7 @@ export default class Sessions extends View {
     const updateFrom = p.menu.entry?.branch && !DEFAULT_BRANCHES.has(p.menu.entry.branch) ? (p.menu.entry.pr?.baseRefName || this.defaultBranch || null) : null;
     const noAutoSettle = Boolean(map("sessions.noAutoSettle")[id]);
     return v_flex().id("sessions-menu").w_full().p(4).bg(t.popover)
-      .child(item("focus", starred ? "Remove from focus mode" : "Add to focus mode", () => star(id, !starred), ICON(starred ? "bulb-fill" : "bulb")))
+      .child(item("focus", starred ? "Unfocus" : "Focus", () => star(id, !starred), ICON(starred ? "bulb-fill" : "bulb")))
       .child(item("settle", "Settle", () => request({ kind: "settle", entry: p.menu.entry }), ICON("check")))
       .when(starred, (el) => el.child(line()))
       .when(starred, (el) => el.child(item("snooze", isSnoozed ? `Snoozed ${snoozeWord(id)} ${snoozeLabel(id)}…` : "Snooze…", () => openOverlay({ mod: "sessions", kind: "popup", width: 280, height: 300, props: { menu: { id, snoozeOnly: true, prOpen: open } } }), ICON("clock"))))
