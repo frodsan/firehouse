@@ -11,6 +11,7 @@ Read ~/.config/herdr-app/AGENTS.md, then add this layout from its latest release
 ### Enhancements
 
 - The top of the sidebar has separate Sessions and Focus tabs, so you can see which list you are on.
+- Sessions in focus mode show a fire instead of a light bulb, the same icon as the Focus tab.
 
 ## 0.2.1 · 2026-12-02
 

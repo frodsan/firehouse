@@ -1897,7 +1897,7 @@ export default class Sessions extends View {
           .hover((st) => st.bg(t.raised).text_color(starred ? t.working : t.foreground))
           .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
           .on_click((_e, cx) => { cx.stop_propagation(); star(s.id, !starred); cx.notify(); })
-          .child(svg(ICON(starred ? "bulb-fill" : "bulb")).size(13)),
+          .child(svg(ICON(starred ? "focus-fill" : "focus")).size(13)),
       ));
   }
 
@@ -2416,7 +2416,7 @@ export default class Sessions extends View {
         h_flex().id("composer-focus").tooltip("Add the new session to focus mode").px(10).py(5).gap(6).items_center().rounded(7).text_size(12.5).cursor_pointer()
           .when(c.focus, (el) => el.bg(t.selected).text_color(t.foreground)).when(!c.focus, (el) => el.text_color(t.muted).hover((st) => st.bg(t.hover).text_color(t.foreground)))
           .on_click((_e, cx) => { c.focus = !c.focus; cx.notify(); })
-          .child(svg(ICON(c.focus ? "bulb-fill" : "bulb")).size(13).text_color(c.focus ? t.working : t.dim))
+          .child(svg(ICON(c.focus ? "focus-fill" : "focus")).size(13).text_color(c.focus ? t.working : t.dim))
           .child("Focus")]))
       .child(div().flex_none().my(2).h(1).bg(t.border))
       .child(h_flex().id("composer-agent").gap(10).items_center().cursor_pointer()
@@ -2655,7 +2655,7 @@ export default class Sessions extends View {
     const updateFrom = p.menu.entry?.branch && !DEFAULT_BRANCHES.has(p.menu.entry.branch) ? (p.menu.entry.pr?.baseRefName || this.defaultBranch || null) : null;
     const noAutoSettle = Boolean(map("sessions.noAutoSettle")[id]);
     return v_flex().id("sessions-menu").w_full().p(4).bg(t.popover)
-      .child(item("focus", starred ? "Unfocus" : "Focus", () => star(id, !starred), ICON(starred ? "bulb-fill" : "bulb")))
+      .child(item("focus", starred ? "Unfocus" : "Focus", () => star(id, !starred), ICON(starred ? "focus-fill" : "focus")))
       .child(item("settle", "Settle", () => request({ kind: "settle", entry: p.menu.entry }), ICON("check")))
       .when(starred, (el) => el.child(line()))
       .when(starred, (el) => el.child(item("snooze", isSnoozed ? `Snoozed ${snoozeWord(id)} ${snoozeLabel(id)}…` : "Snooze…", () => openOverlay({ mod: "sessions", kind: "popup", width: 280, height: 300, props: { menu: { id, snoozeOnly: true, prOpen: open } } }), ICON("clock"))))
