@@ -10,6 +10,7 @@ Read ~/.config/herdr-app/AGENTS.md, then add this layout from its latest release
 
 ### Enhancements
 
+- The pull request panel shows a centered note when the session has no pull request yet, with the Fix switch to turn auto-fix on early.
 - When nothing waits for your review, Reviews says All caught up, with what you reviewed today, drafts and watched pull requests, instead of showing the last one you reviewed.
 
 ## 0.6.0 · 2026-12-02

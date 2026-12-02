@@ -409,7 +409,12 @@ export class PullRequestPanel {
         .child(div().id("pr-close").p(4).rounded(5).text_color(t.dim).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip("Close the panel")
           .on_click(() => run("layout.hide", { id: "panel" })).child(svg("mods/workspace-chrome/x.svg").size(12))),
     ).child(v_flex().id("pr-body").flex_1().min_h(0).px(14).pb(18).overflow_y_scrollbar().child(child));
-    if (!c) return frame(div().pt(14).text_size(12.5).text_color(t.dim).child("No session."));
+    // A calm, centered note when there is nothing to show, like All caught up in Reviews.
+    const empty = (icon, title, hint) => v_flex().pt(72).pb(16).items_center().gap(8).text_color(t.dim)
+      .child(svg(ICON(icon)).size(26).text_color(t.dim))
+      .child(div().text_size(14).font_medium().text_color(t.foreground).child(title))
+      .child(div().max_w(260).text_size(12).text_center().text_color(t.muted).child(hint));
+    if (!c) return frame(empty("pr-open", "No session", "Select a session to see its pull request."));
     const entry = this.cache[c.path];
     if (this.error[c.path] && !entry) return frame(div().pt(14).text_size(12.5).text_color(t.blocked).child(this.error[c.path]));
     if (!entry) return frame(div().pt(14).text_size(12.5).text_color(t.dim).child("Loading…"));
@@ -419,8 +424,8 @@ export class PullRequestPanel {
       const autoFix = Boolean(shared("pr.autoFix")?.[c.s.id]);
       const fix = autoFix ? this.fixInfo(c.s.id, t) : null;
       return frame(v_flex()
-        .child(div().pt(14).text_size(12.5).text_color(t.dim).child("This session has no pull request yet."))
-        .child(h_flex().id("pr-autofix-early").mt(12).h(28).px(8).gap(8).items_center().rounded(6).text_size(12).cursor_pointer().hover((st) => st.bg(t.hover))
+        .child(empty("pr-draft", "No pull request yet", "The agent opens one when the work is ready. Turn on Fix now, and it starts on the pull request once it opens."))
+        .child(h_flex().id("pr-autofix-early").mt(16).h(28).px(8).gap(8).items_center().rounded(6).text_size(12).cursor_pointer().hover((st) => st.bg(t.hover))
           .tooltip("Turn it on now: when the agent opens the pull request, it fixes failed checks, conflicts and review comments.")
           .on_click((_e, cx) => {
             const all = { ...(shared("pr.autoFix") ?? {}) };
