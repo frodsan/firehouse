@@ -11,7 +11,8 @@ Read ~/.config/herdr-app/AGENTS.md, then add this layout from its latest release
 ### Enhancements
 
 - Open on GitHub in the right-click menu opens the repo when the session has no pull request.
-- The new session dialog folds the model, effort and mode under one Claude row, which shows the current choice.
+- The new session dialog folds the model, effort and mode under one Claude row. It shows your real defaults, like Opus 5.5, and a setting picks folded or open.
+- A sidebar button at the left of the tab bar shows and hides the sidebar, like ⌘B.
 
 ## 0.1.0 · 2026-12-01
 

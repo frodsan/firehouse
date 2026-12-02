@@ -2,7 +2,7 @@ import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { theme, shared, setShared, props, closeOverlay, exec, readTextFile, appHome, run } from "herdr";
 
-const DEFAULTS = { settledDays: 7, archivedDays: 7, branchPrefix: "", autoSettle: true, focusMute: false, focusWorking: true, tomorrowHour: 9, mergeFromHour: 8, mergeToHour: 17, autoToasts: false, reviewsRefreshMinutes: 5, reviewsKeepDays: 1, reviewsDiffLayout: "split", quickModel: "haiku", quickEffort: "low" };
+const DEFAULTS = { settledDays: 7, archivedDays: 7, branchPrefix: "", autoSettle: true, focusMute: false, focusWorking: true, tomorrowHour: 9, mergeFromHour: 8, mergeToHour: 17, autoToasts: false, reviewsRefreshMinutes: 5, reviewsKeepDays: 1, reviewsDiffLayout: "split", quickModel: "haiku", quickEffort: "low", composerAgentOpen: false };
 const conf = () => ({ ...DEFAULTS, ...(shared("firehouse.settings") ?? {}) });
 const setConf = (change) => setShared("firehouse.settings", { ...(shared("firehouse.settings") ?? {}), ...change });
 // A newer Firehouse release, from the keys the sessions mod saves.
@@ -191,6 +191,7 @@ export default class Settings extends View {
           row("Keep archived chats for", "After that, an archived chat's conversation moves to the Trash.", this.spanControl("archivedDays", days, choice, t))))
         .child(group("New sessions",
           row("Branch prefix", "New worktree branches start with this, e.g. me/fix-login-1a2b. To run a command in each new worktree, add a post-start hook to Worktrunk's config.", input(this.branchPrefix)),
+          row("Claude options", "Whether the New session dialog shows the model, effort and mode, or folds them under one Claude row.", chips("composerAgentOpen", [[false, "Folded"], [true, "Open"]])),
           row("Prompt placeholder", "The gray text in an empty New session prompt. Leave it empty for the default.", input(this.composerPlaceholder))))
         .child(group("Settling",
           row("Auto-settle", "Settle a session when its pull request merges or closes. You can still turn it off per session.", onOff("autoSettle")),

@@ -277,6 +277,17 @@ function fallbackSlug(text) {
   return words.slice(0, 4).join("-").slice(0, 40).replace(/-+$/, "") || "session";
 }
 
+// Claude Code's own default model and effort: ANTHROPIC_MODEL, then model and effortLevel in ~/.claude/settings.json.
+// The model shows as a name like "Opus 5.5". Effort is null when Claude picks it.
+async function claudeDefaults() {
+  const settings = JSON.parse((await readTextFile(`${home()}/.claude/settings.json`).catch(() => null)) ?? "{}");
+  const env = await shellRun('printf %s "$ANTHROPIC_MODEL"', []).catch(() => null);
+  const id = env?.stdout?.trim() || settings.model || null;
+  const m = id?.match(/(opus|sonnet|haiku|fable)(?:-(\d+)(?:-(\d+))?)?/i);
+  const model = m ? `${m[1][0].toUpperCase()}${m[1].slice(1).toLowerCase()}${m[2] ? ` ${m[2]}${m[3] && m[3].length < 3 ? `.${m[3]}` : ""}` : ""}` : id;
+  return { model, effort: settings.effortLevel ?? null };
+}
+
 async function shellRun(script, args) {
   const shell = await exec("sh", ["-c", 'dscl . -read "/Users/$USER" UserShell 2>/dev/null | awk \'{print $2}\'']).catch(() => null);
   return exec(shell?.stdout.trim() || "/bin/zsh", ["-ilc", script, "sh", ...args]);
@@ -2205,6 +2216,9 @@ export default class Sessions extends View {
   initComposer(cx) {
     const p = props().composer;
     this.composer = { folder: p.folder, section: p.section, where: "worktree", whereTouched: false, folderTouched: false, autoFor: null, model: localStorage.getItem("composer.model") || null, effort: localStorage.getItem("composer.effort") || null, mode: localStorage.getItem("composer.mode") || "auto", focus: Boolean(shared("focus.on")) || localStorage.getItem("composer.focus") === "1", starting: null, error: null };
+    this.agentOpen = null;
+    this.claudeDefaults = null;
+    cx.spawn(async (cx) => { this.claudeDefaults = await claudeDefaults(); cx.notify(); });
     this.message = TextareaState.new({ placeholder: conf().composerPlaceholder || "What fire are we putting out first?", rows: 7, value: p.text ?? "" });
     this.message.on("change", (_e, cx) => cx.notify());
     // The textarea takes ⌘↵ before the dialog's key handler sees it, and reports it as a secondary submit.
@@ -2338,10 +2352,14 @@ export default class Sessions extends View {
       }
     }
     if (!link && c.where === "pr") c.where = "worktree";
-    // Model, Effort and Mode fold under one Claude row, which names the current choice. Folded by default.
-    const agentOpen = localStorage.getItem("composer.agentOpen") === "1";
+    // Model, Effort and Mode fold under one Claude row, which names the current choice, with Claude's own
+    // defaults for the Default choices. Firehouse settings picks folded or open; a click changes it for this dialog.
+    const agentOpen = this.agentOpen ?? Boolean(conf().composerAgentOpen);
     const labelOf = (list, value) => list.find(([v]) => v === value)?.[1] ?? String(value);
-    const agentSummary = [labelOf(MODELS, c.model), c.effort ? `${labelOf(EFFORTS, c.effort)} effort` : "Default effort", labelOf(MODES, c.mode)].join(" · ");
+    const d = this.claudeDefaults ?? {};
+    const modelLabel = c.model ? labelOf(MODELS, c.model) : d.model ? `${d.model} (default)` : "Default model";
+    const effortLabel = c.effort ? `${labelOf(EFFORTS, c.effort)} effort` : d.effort ? `${labelOf(EFFORTS, d.effort)} effort (default)` : "Default effort";
+    const agentSummary = [modelLabel, effortLabel, labelOf(MODES, c.mode)].join(" · ");
     return v_flex().id("composer").size_full().min_h(0).p(22).gap(14).bg(t.popover).text_color(t.foreground)
       .key_context("SessionComposer")
       .on_action("composer_start", (_e, cx) => this.startSession(cx))
@@ -2367,12 +2385,12 @@ export default class Sessions extends View {
           .child("Add to focus mode")]))
       .child(div().flex_none().my(2).h(1).bg(t.border))
       .child(h_flex().id("composer-agent").gap(10).items_center().cursor_pointer()
-        .on_click((_e, cx) => { localStorage.setItem("composer.agentOpen", agentOpen ? "0" : "1"); cx.notify(); })
+        .on_click((_e, cx) => { this.agentOpen = !agentOpen; cx.notify(); })
         .child(h_flex().w(70).flex_none().gap(5).items_center().text_size(11.5).text_color(t.dim).child(agentOpen ? "▾" : "▸").child("Claude"))
         .child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(t.muted).hover((st) => st.text_color(t.foreground)).child(agentSummary)))
       .when(agentOpen, (el) => el
-        .child(row("Model", MODELS.map(([value, label]) => choice(`model-${value ?? "default"}`, label, c.model === value, () => { c.model = value; }))))
-        .child(row("Effort", EFFORTS.map(([value, label]) => choice(`effort-${value ?? "default"}`, label, c.effort === value, () => { c.effort = value; }))))
+        .child(row("Model", MODELS.map(([value, label]) => choice(`model-${value ?? "default"}`, value == null && d.model ? `Default: ${d.model}` : label, c.model === value, () => { c.model = value; }))))
+        .child(row("Effort", EFFORTS.map(([value, label]) => choice(`effort-${value ?? "default"}`, value == null && d.effort ? `Default: ${labelOf(EFFORTS, d.effort)}` : label, c.effort === value, () => { c.effort = value; }))))
         .child(row("Mode", MODES.map(([value, label]) => choice(`mode-${value}`, label, c.mode === value, () => { c.mode = value; })))))
       .when(Boolean(c.launched?.length), (el) => el.child(v_flex().gap(2).flex_none()
         .child(div().text_size(11.5).text_color(t.dim).child(`Started ${c.launched.length} in the background`))
