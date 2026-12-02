@@ -13,7 +13,7 @@ Read ~/.config/herdr-app/AGENTS.md, then add this layout from its latest release
 - `⇧⌘S` shows the sessions list from anywhere, even with the sidebar hidden.
 - Open on GitHub in the right-click menu opens the repo when the session has no pull request.
 - New session folds the Claude options by default. You can change it in Firehouse settings.
-- The top of the sidebar has buttons to open the command palette and hide the sidebar.
+- The top of the sidebar has buttons to open the command palette (`⇧⌘P`) and hide the sidebar (`⌘B`).
 
 ## 0.1.0 · 2026-12-01
 
