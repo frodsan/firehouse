@@ -762,9 +762,10 @@ async function checkUpdate() {
   return version;
 }
 
-// Saves the installed VERSION in firehouse.seenVersion. When it went up, the What's new dialog shows the changes.
+// Saves the installed VERSION in firehouse.seenVersion. When it went up, show(since) runs: at start it opens What's new,
+// later checks pass nothing, so the dialog never opens at a random moment. Settings still link to What's new.
 // It runs at start and before each update check, because an update that changes no mod file does not reload the mod.
-async function syncInstalledVersion(show = (since) => openWhatsNew(since)) {
+async function syncInstalledVersion(show = () => {}) {
   const { version } = await readFirehouse();
   if (!version) return;
   const seen = shared("firehouse.seenVersion");

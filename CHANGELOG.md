@@ -15,6 +15,7 @@ Read ~/.config/herdr-app/AGENTS.md, then add this layout from its latest release
 ### Bug fixes
 
 - The Reviews tab no longer shows a dot when only drafts wait for your review.
+- What's new opens only when Firehouse starts, not at a random moment later.
 
 ## 0.4.0 · 2026-12-02
 
