@@ -58,6 +58,9 @@ const isBot = (author) => author?.__typename === "Bot";
 const WATCHED = "reviews.watched";
 const watched = () => shared(WATCHED) ?? {};
 const watchEntry = (url) => { const e = watched()[url]; return e && !e.remove ? e : null; };
+// In progress: pull requests you only commented on. GitHub counts a comment as a review and drops the request, but
+// you are not done until you approve or request changes, so they stay with the waiting ones, tagged commented.
+const inProgress = () => Object.values(settledReviews()).filter((e) => e.reason === "commented" && !watchEntry(e.pr.url)).map((e) => ({ ...e.pr, inProgress: true }));
 const updateWatched = (url, change) => setShared(WATCHED, { ...watched(), [url]: { ...watched()[url], ...change } });
 const kickWatched = () => setShared("reviews.watchKick", Date.now());
 function setWatched(pr, on) {
@@ -213,7 +216,8 @@ function linkRefs(markdown, repo) {
 // After the review of `url`, the next one to show: the one after it, or the first when it was last.
 function nextWaiting(url) {
   const settled = settledReviews();
-  const waiting = items().filter((pr) => !settled[pr.url] && !isSnoozed(pr) && !pr.isDraft);
+  const listed = items().filter((pr) => !settled[pr.url] && !isSnoozed(pr) && !pr.isDraft);
+  const waiting = [...listed, ...inProgress().filter((p) => !listed.some((pr) => pr.url === p.url))];
   const ordered = waiting.map((pr, i) => ({ pr, i })).sort((a, b) => base(a.pr.repo).localeCompare(base(b.pr.repo), undefined, { sensitivity: "base" }) || a.i - b.i).map((e) => e.pr);
   const at = ordered.findIndex((pr) => pr.url === url);
   const rest = ordered.filter((pr) => pr.url !== url);
@@ -364,7 +368,7 @@ export default class Reviews extends View {
         const fetchedAt = Date.now();
         const settled = { ...settledReviews() };
         for (const [url, entry] of Object.entries(settled)) {
-          if (fetchedAt - entry.at > settledMs() || (open.has(url) && entry.at < (data?.at ?? 0))) delete settled[url];
+          if ((entry.reason !== "commented" && fetchedAt - entry.at > settledMs()) || (open.has(url) && entry.at < (data?.at ?? 0))) delete settled[url];
         }
         const gone = (data?.items ?? []).filter((pr) => !open.has(pr.url) && !settled[pr.url]);
         if (gone.length) {
@@ -382,6 +386,21 @@ export default class Reviews extends View {
           if (settled[pr.url]) continue;
           const mine = pr.reviews.find((v) => v.author === me)?.state;
           settled[pr.url] = { pr, reason: mine === "APPROVED" ? "approved" : mine === "CHANGES_REQUESTED" ? "changes requested" : "commented", at: fetchedAt };
+        }
+        // In progress ones: once you approve or request changes, or the pull request merges or closes, they
+        // move on to Recently reviewed.
+        const progress = Object.entries(settled).filter(([url, e]) => e.reason === "commented" && !open.has(url));
+        if (progress.length) {
+          const query = `query { ${progress.map(([url], i) => `p${i}: resource(url: ${JSON.stringify(url)}) { ... on PullRequest { state viewerLatestReview { state } } }`).join(" ")} }`;
+          const g = await exec("gh", ["api", "graphql", "-f", `query=${query}`]).catch(() => null);
+          const nodes = g?.code === 0 ? JSON.parse(g.stdout).data ?? {} : {};
+          progress.forEach(([url, e], i) => {
+            const node = nodes[`p${i}`];
+            if (!node) return;
+            const mine = node.viewerLatestReview?.state;
+            const reason = node.state === "MERGED" ? "merged" : node.state === "CLOSED" ? "closed" : mine === "APPROVED" ? "approved" : mine === "CHANGES_REQUESTED" ? "changes requested" : null;
+            if (reason) settled[url] = { ...e, reason, at: fetchedAt };
+          });
         }
         setShared("reviews.settled", settled);
         const snoozed = shared(SNOOZED) ?? {};
@@ -422,6 +441,11 @@ export default class Reviews extends View {
       .child(item("watch", watchEntry(pr.url) ? "Stop watching" : "Watch until merged", "mods/workspace-chrome/pin.svg", () => setWatched(pr, !watchEntry(pr.url))))
       .when(Boolean(watchEntry(pr.url)), (el) => el.child(item("merge", merging(watchEntry(pr.url)) ? "Stop merge when ready" : "Merge when ready", SICON("pr-merged"),
         () => setMerge(pr.url, !merging(watchEntry(pr.url))))))
+      .when(settledReviews()[pr.url]?.reason === "commented", (el) => el.child(item("reviewed", "Mark as reviewed", SICON("check"), () => {
+        const all = { ...settledReviews() };
+        all[pr.url] = { ...all[pr.url], reason: "reviewed", at: Date.now() };
+        setShared("reviews.settled", all);
+      })))
       .child(div().my(4).h(1).bg(t.border))
       .child(item("github", "Open on GitHub", ICON("external-link"), () => exec("open", [pr.url])))
       .child(item("github-copy", "Copy GitHub URL", ICON("link"), (cx) => { cx.write_to_clipboard(pr.url); notify({ title: "Copied the GitHub URL", body: pr.url, level: "success", timeout: 2000 }); }));
@@ -475,10 +499,10 @@ export default class Reviews extends View {
     const live = items().filter((pr) => !settled[pr.url]);
     const open = live.filter((pr) => !isSnoozed(pr));
     // Drafts sit in their own folded group, so the main list and its count show only pull requests ready for review.
-    const waiting = open.filter((pr) => !pr.isDraft);
+    const waiting = [...open.filter((pr) => !pr.isDraft), ...inProgress().filter((p) => !open.some((pr) => pr.url === p.url))];
     const drafts = open.filter((pr) => pr.isDraft);
     const sleeping = live.filter(isSnoozed).sort((a, b) => snoozedUntil(a) - snoozedUntil(b));
-    const done = Object.values(settled).filter((e) => !watchEntry(e.pr.url) && Date.now() - e.at < settledMs()).sort((a, b) => b.at - a.at);
+    const done = Object.values(settled).filter((e) => e.reason !== "commented" && !watchEntry(e.pr.url) && Date.now() - e.at < settledMs()).sort((a, b) => b.at - a.at);
     const following = Object.values(watched()).filter((e) => !e.remove && !live.some((pr) => pr.url === e.pr.url)).sort((a, b) => a.at - b.at);
     const menu = (pr) => openOverlay({ mod: "reviews", kind: "popup", width: 240, height: watchEntry(pr.url) ? 229 : 201, props: { menu: { pr } } });
     const selected = shared("reviews.selected");
@@ -492,7 +516,7 @@ export default class Reviews extends View {
         .child(svg(ICON(pr.isDraft ? "pr-draft" : "pr-open")).size(13).flex_none().text_color(pr.isDraft ? t.dim : t.done))
         .child(v_flex().flex_1().min_w(0)
           .child(div().truncate().text_size(13).text_color(t.foreground).child(pr.title))
-          .child(div().truncate().text_size(11).text_color(t.dim).child(isSnoozed(pr) ? `${base(pr.repo)}#${pr.number} · until ${when(snoozedUntil(pr))}` : `${grouped ? "" : base(pr.repo)}#${pr.number} · @${pr.author} · ${ago(pr.updatedAt)}`)));
+          .child(div().truncate().text_size(11).text_color(t.dim).child(isSnoozed(pr) ? `${base(pr.repo)}#${pr.number} · until ${when(snoozedUntil(pr))}` : `${grouped ? "" : base(pr.repo)}#${pr.number} · @${pr.author} · ${pr.inProgress ? "commented" : ago(pr.updatedAt)}`)));
     };
     const settledRow = (e) => h_flex().id(`review-settled-${e.pr.url}`).px(8).py(5).gap(8).items_center().rounded(6).cursor_pointer()
       .when(e.pr.url === selected, (el) => el.bg(t.selected)).when(e.pr.url !== selected, (el) => el.hover((st) => st.bg(t.hover)))
@@ -1559,7 +1583,7 @@ export default class Reviews extends View {
     // A selected pull request that still waits always shows. A reviewed or watched one shows for 30 minutes after
     // you click it; after that the next one that waits shows, or All caught up.
     const url = shared("reviews.selected");
-    const live = items().find((p) => p.url === url && !settledReviews()[p.url]) ?? null;
+    const live = items().find((p) => p.url === url && !settledReviews()[p.url]) ?? inProgress().find((p) => p.url === url) ?? null;
     const recent = Date.now() - (shared("reviews.selectedAt") ?? 0) < 30 * 60000;
     const pr = live ?? (recent ? findPr(url) : null) ?? firstWaiting();
     if (pr?.url !== this.shown) { this.shown = pr?.url ?? null; this.toggled = new Set(); this.fileFilter = null; }

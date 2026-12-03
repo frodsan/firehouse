@@ -18,6 +18,7 @@ Read ~/.config/herdr-app/AGENTS.md, then add this layout from its latest release
 ### Enhancements
 
 - Comment boxes in Reviews grow as you type.
+- A pull request you only commented on stays in Reviews, tagged "commented", until you approve or request changes. "Mark as reviewed" in its right-click menu moves it on.
 
 ## 0.7.0 · 2026-12-03
 

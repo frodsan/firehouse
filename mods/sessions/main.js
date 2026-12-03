@@ -17,7 +17,9 @@ const isSideSpace = (s) => isChatSpace(s) || String(s.folder ?? "").startsWith(`
 const reviewsWaiting = () => {
   const settled = map("reviews.settled");
   const snoozed = map("reviews.snoozed");
-  return (shared("reviews.list")?.items ?? []).filter((pr) => !pr.isDraft && !settled[pr.url] && !((snoozed[pr.url]?.until ?? 0) > Date.now() && (!snoozed[pr.url]?.head || snoozed[pr.url].head === pr.headRefOid))).length;
+  // Pull requests you only commented on stay in progress, as in the Reviews list.
+  const commented = Object.values(settled).filter((e) => e.reason === "commented").length;
+  return commented + (shared("reviews.list")?.items ?? []).filter((pr) => !pr.isDraft && !settled[pr.url] && !((snoozed[pr.url]?.until ?? 0) > Date.now() && (!snoozed[pr.url]?.head || snoozed[pr.url].head === pr.headRefOid))).length;
 };
 function snoozeStore(menu, until) {
   const all = { ...map(menu.store) };
