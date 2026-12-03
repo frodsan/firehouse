@@ -1249,10 +1249,11 @@ export default class Reviews extends View {
     const nl = v.indexOf("\n", end > start && v[end - 1] === "\n" ? end - 1 : end);
     const lineEnd = nl === -1 ? v.length : nl;
     const prefix = (mark) => {
-      const text = v.slice(lineStart, lineEnd).split("\n").map((line) => `${mark}${line}`).join("\n");
+      const text = v.slice(lineStart, lineEnd).split("\n").map((line, i) => `${typeof mark === "function" ? mark(i) : mark}${line}`).join("\n");
       put(lineStart, lineEnd, text, text.length, text.length);
     };
     if (kind === "bold") wrap("**", "**");
+    else if (kind === "italic") wrap("_", "_");
     else if (kind === "code") picked.includes("\n") ? wrap("```\n", "\n```") : wrap("`", "`");
     else if (kind === "link") {
       const text = `[${picked}](url)`;
@@ -1260,6 +1261,8 @@ export default class Reviews extends View {
     }
     else if (kind === "quote") prefix("> ");
     else if (kind === "list") prefix("- ");
+    else if (kind === "numbered") prefix((i) => `${i + 1}. `);
+    else if (kind === "task") prefix("- [ ] ");
     else if (kind === "suggest") {
       const before = v.slice(0, start).replace(/\s+$/, "");
       const block = `${before ? "\n\n" : ""}\`\`\`suggestion\n${suggestion ?? ""}\n\`\`\`\n`;
@@ -1271,7 +1274,8 @@ export default class Reviews extends View {
   toolbar(t, state, key, suggestion) {
     const tools = [
       ...(suggestion !== null ? [["suggest", "Suggest a change to this line"], null] : []),
-      ["bold", "Bold"], ["quote", "Quote"], ["code", "Code"], ["link", "Link"], ["list", "Unordered list"],
+      ["bold", "Bold"], ["italic", "Italic"], ["quote", "Quote"], ["code", "Code"], ["link", "Link"], null,
+      ["list", "Unordered list"], ["numbered", "Numbered list"], ["task", "Task list"],
     ];
     return h_flex().gap(1).items_center().children(tools.map((tool, i) => !tool
       ? div().w(1).h(14).mx(4).bg(t.border)
