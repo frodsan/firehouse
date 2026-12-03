@@ -620,7 +620,7 @@ export default class Reviews extends View {
         .when(Boolean(c.pending), (el) => el.child(div().px(6).rounded(8).bg(t.raised).text_color(t.working).child("Pending")))
         .when(Boolean(c.state) && c.state !== "COMMENTED", (el) => el.child(div().text_color(c.state === "APPROVED" ? t.done : c.state === "CHANGES_REQUESTED" ? t.blocked : t.dim).child((c.state ?? "").toLowerCase().replace(/_/g, " "))))
         .child(div().child(`${ago(c.at)} ago`)))
-      .child(div().text_size(12.5).child(TextView.markdown(`comment-${c.id}`, linkRefs(plainBody(c.body).slice(0, 8000), this.repo) || "_(empty)_").selectable(true)))
+      .child(this.editing?.id === c.id ? this.editBox(t) : div().text_size(12.5).child(TextView.markdown(`comment-${c.id}`, linkRefs(plainBody(c.body).slice(0, 8000), this.repo) || "_(empty)_").selectable(true)))
       .child(this.reactionsRow(t, c.id, c.reactions, th ? this.commentActions(t, c, (cx, quoted) => {
         if (!(this.draft?.kind === "reply" && this.draft.thread === th.id)) this.startDraft({ kind: "reply", thread: th.id }, cx);
         const current = this.draft.state.value().trim();
@@ -1003,7 +1003,48 @@ export default class Reviews extends View {
         this.previews?.delete("comment");
         this.newComment.focus?.();
       }))
-      .when(Boolean(e.url), (el) => el.child(pill("link", "Copy GitHub URL", "link", (cx) => cx.write_to_clipboard(e.url))));
+      .when(Boolean(e.url), (el) => el.child(pill("link", "Copy GitHub URL", "link", (cx) => cx.write_to_clipboard(e.url))))
+      .when(Boolean(this.login) && (e.author ?? e.actor) === this.login && Boolean(e.id), (el) => el.child(pill("edit", "Edit", "edit", (cx) => this.startEdit(e, cx))));
+  }
+
+  // Edit your own comment: a line comment or reply, a top-level comment, or a review summary.
+  startEdit(e, cx) {
+    const kind = e.type === "review" ? "review" : e.type === "comment" ? "comment" : "thread";
+    const state = TextareaState.new({ placeholder: "Edit your comment", rows: 3, value: e.body ?? "" });
+    state.on("change", (_e, cx) => cx.notify());
+    this.editing = { id: e.id, kind, state, saving: false, error: null };
+    this.previews?.delete("edit");
+    cx.timer.after(40, () => state.focus?.());
+  }
+
+  editBox(t) {
+    const ed = this.editing;
+    const pr = this.pr;
+    const save = (_e, cx) => {
+      const body = ed.state.value().trim();
+      if (!body || ed.saving || !pr) return;
+      ed.saving = true;
+      ed.error = null;
+      cx.notify();
+      const mutation = {
+        comment: "mutation($id: ID!, $b: String!) { updateIssueComment(input: { id: $id, body: $b }) { issueComment { id } } }",
+        thread: "mutation($id: ID!, $b: String!) { updatePullRequestReviewComment(input: { pullRequestReviewCommentId: $id, body: $b }) { pullRequestReviewComment { id } } }",
+        review: "mutation($id: ID!, $b: String!) { updatePullRequestReview(input: { pullRequestReviewId: $id, body: $b }) { pullRequestReview { id } } }",
+      }[ed.kind];
+      cx.spawn(async (cx) => {
+        const r = await exec("gh", ["api", "graphql", "-f", `query=${mutation}`, "-f", `id=${ed.id}`, "-f", `b=${body}`]).catch((e) => ({ code: 1, stderr: String(e) }));
+        if (r.code === 0) { this.editing = null; this.reload(pr); }
+        else { ed.saving = false; ed.error = (r.stderr ?? "").trim().split("\n")[0] || "Could not save the comment."; }
+        cx.notify();
+      });
+    };
+    return v_flex().gap(8)
+      .child(this.input(t, ed.state, 3, "edit"))
+      .child(h_flex().gap(8).items_center()
+        .child(div().flex_1().text_size(11.5).text_color(t.blocked).child(ed.error ?? ""))
+        .child(div().id("edit-cancel").px(12).py(5).rounded(7).text_size(12.5).text_color(t.muted).border_1().border_color(t.border).cursor_pointer().hover((st) => st.bg(t.hover))
+          .on_click((_e, cx) => { this.editing = null; cx.notify(); }).child("Cancel"))
+        .child(this.sendButton(t, "edit-save", ed.saving ? "Saving…" : "Save", ed.saving, save)));
   }
 
   reactionsRow(t, subjectId, list, extra = null) {
@@ -1315,7 +1356,8 @@ export default class Reviews extends View {
             .child(div().flex_none().font_semibold().text_color(t.foreground).child(e.actor))
             .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(what(e)))
             .child(div().flex_none().text_size(11.5).text_color(t.dim).child(`${ago(e.at)} ago`)))
-          .when(Boolean(text), (el) => el.child(div().px(14).py(10).rounded(8).border_1().border_color(t.border).bg(t.surface).child(text)))
+          .when(this.editing?.id === e.id, (el) => el.child(this.editBox(t)))
+          .when(Boolean(text) && this.editing?.id !== e.id, (el) => el.child(div().px(14).py(10).rounded(8).border_1().border_color(t.border).bg(t.surface).child(text)))
           .when(Boolean(text), (el) => el.child(this.reactionsRow(t, e.id, e.reactions, this.commentActions(t, e)))));
     };
     return v_flex().gap(12)
