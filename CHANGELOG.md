@@ -10,7 +10,7 @@ Read ~/.config/herdr-app/AGENTS.md, then add this layout from its latest release
 
 ### Enhancements
 
-- Settled has a Clean up button: the settled sessions leave the list at once, and their worktrees and conversations are deleted in the background, instead of after the keep time.
+- Settled has a Clean up button. It warns first about sessions with uncommitted changes, and lets you clean up all of them or only the ones without changes. Cleaned sessions leave the list at once, and their worktrees and conversations are deleted in the background.
 - The pull request panel shows a centered note when the session has no pull request yet, with the Fix switch to turn auto-fix on early.
 - The pull request panel explains in plain words when a session isn't in a git repo, or its repo isn't on GitHub.
 - When nothing waits for your review, Reviews says All caught up, with what you reviewed today, drafts and watched pull requests, instead of showing the last one you reviewed.

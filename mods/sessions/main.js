@@ -831,6 +831,7 @@ export default class Sessions extends View {
     if (props()?.menu?.snoozeOnly) return this.initSnooze(cx);
     if (props()?.welcome) return this.initWelcome(cx);
     if (props()?.whatsNew) return this.initWhatsNew(cx);
+    if (props()?.cleanUp) return;
     if (props()?.menu) {
       const entry = props().menu.entry;
       if (entry?.branch && !entry.pr?.baseRefName && entry.cwd) cx.spawn(async (cx) => {
@@ -1087,17 +1088,18 @@ export default class Sessions extends View {
 
   async forgetPending(cx) {
     const job = shared("sessions.removing");
-    if (!job?.settled && !job?.keptAll && !job?.all) return;
+    if (!job?.settled && !job?.keptAll && !job?.all && !job?.skip) return;
     setShared("sessions.removing", null);
-    if (job.all) {
+    if (job.all || job.skip) {
       // Clean up: the settled sessions leave the list at once, and their cleanup runs now instead of after the keep
-      // time. One whose worktree has work that is not on GitHub comes back, marked kept.
-      const due = allSettled().filter((e) => !e.kept);
-      setShared("sessions.archive", allSettled().filter((e) => e.kept));
+      // time. "Clean up all" forces it; "Only the ones without changes" skips those the dialog named.
+      const skip = new Set(job.skip ?? []);
+      const due = allSettled().filter((e) => !e.kept && !skip.has(e.key));
+      setShared("sessions.archive", allSettled().filter((e) => e.kept || skip.has(e.key)));
       cx.notify();
       let kept = 0;
       for (const entry of due) {
-        const reason = await cleanUpSettled(entry, false).catch((e) => String(e?.message ?? e));
+        const reason = await cleanUpSettled(entry, Boolean(job.force)).catch((e) => String(e?.message ?? e));
         if (reason) { kept += 1; setShared("sessions.archive", [...allSettled(), { ...entry, kept: reason }]); }
       }
       if (kept) notify({ title: `Kept ${kept} of ${due.length} worktrees`, body: `${kept === 1 ? "It has" : "They have"} uncommitted changes or commits that are not on GitHub. ${kept === 1 ? "It stays" : "They stay"} under Settled.`, level: "warning", timeout: 8000 });
@@ -1635,6 +1637,46 @@ export default class Sessions extends View {
     confirmRemove("Remove session?", `Herdr closes “${e.name}” and deletes its worktree and conversation.${lose}`, "sessions.remove-confirmed", {});
   }
 
+  // Clean up in Settled: checks every settled worktree for uncommitted changes, then asks. With none, a plain
+  // confirm. With some, a dialog names them and offers to clean up all, or only the ones without changes.
+  async askCleanUp() {
+    const due = allSettled().filter((e) => !e.kept);
+    const dirty = [];
+    for (const e of due) {
+      const r = e.cwd ? await exec("git", ["-C", e.cwd, "status", "--porcelain"]).catch(() => null) : null;
+      if (r?.code === 0 && r.stdout.trim()) dirty.push(e);
+    }
+    const n = due.length;
+    if (!dirty.length) {
+      setShared("sessions.removing", { all: true, force: true });
+      return confirmRemove(`Clean up ${n} settled ${n === 1 ? "session" : "sessions"}?`, `Herdr deletes ${n === 1 ? "its worktree and conversation" : "their worktrees and conversations"} now. The branches stay, unless merged.`, "sessions.forget-settled");
+    }
+    openOverlay({ mod: "sessions", kind: "dialog", width: 480, height: 260, props: { cleanUp: { total: n, dirty: dirty.map((e) => ({ key: e.key, name: e.name })) } } });
+  }
+
+  renderCleanUp() {
+    const t = theme();
+    const { total, dirty } = props().cleanUp;
+    const close = () => closeOverlay(props().overlay);
+    const clean = total - dirty.length;
+    const go = (job) => { setShared("sessions.removing", job); run("sessions.forget-settled"); close(); };
+    const button = (id, label, primary, onClick) => div().id(id).px(14).py(6).rounded(8).text_size(12.5).cursor_pointer()
+      .when(primary, (el) => el.bg(t.solid).text_color(t.solid_foreground).hover((st) => st.opacity(0.88)))
+      .when(!primary, (el) => el.border_1().border_color(t.input).text_color(t.foreground).hover((st) => st.bg(t.hover)))
+      .on_click(onClick).child(label);
+    const names = dirty.slice(0, 3).map((d) => `“${d.name}”`).join(", ") + (dirty.length > 3 ? ` and ${dirty.length - 3} more` : "");
+    return v_flex().id("clean-up").size_full().p(22).gap(10).bg(t.popover).text_color(t.foreground)
+      .on_key_down((e, cx) => { if (e.key === "escape") { close(); cx.stop_propagation(); } })
+      .child(div().text_size(16).font_semibold().child(`Clean up ${total} settled ${total === 1 ? "session" : "sessions"}?`))
+      .child(div().text_size(12.5).text_color(t.muted).child(`${dirty.length === 1 ? "One has" : `${dirty.length} have`} uncommitted changes: ${names}. Cleaning ${dirty.length === 1 ? "it" : "them"} up deletes those changes.`))
+      .child(div().flex_1())
+      .child(h_flex().gap(8).items_center()
+        .child(button("clean-cancel", "Cancel", false, close))
+        .child(div().flex_1())
+        .when(clean > 0, (el) => el.child(button("clean-some", `Only the ${clean} without changes`, false, () => go({ skip: dirty.map((d) => d.key), force: true }))))
+        .child(button("clean-all", "Clean up all", true, () => go({ all: true, force: true }))));
+  }
+
   sendToClaude(space, text) {
     const ps = panes();
     const claude = claudePane(space, ps);
@@ -2127,6 +2169,7 @@ export default class Sessions extends View {
     if (props()?.composer) return this.renderComposer();
     if (props()?.welcome) return this.renderWelcome();
     if (props()?.whatsNew) return this.renderWhatsNew();
+    if (props()?.cleanUp) return this.renderCleanUp();
     if (props()?.menu) return this.renderMenu();
     const t = theme();
     const sp = spaces().filter((s) => !isSideSpace(s));
@@ -2317,8 +2360,7 @@ export default class Sessions extends View {
           .tooltip("Delete the worktrees and conversations of all settled sessions now, instead of after the keep time")
           .on_click((_e, cx) => {
             cx.stop_propagation();
-            setShared("sessions.removing", { all: true });
-            confirmRemove(`Clean up ${due} settled ${due === 1 ? "session" : "sessions"}?`, `Herdr deletes ${due === 1 ? "its worktree and conversation" : "their worktrees and conversations"} now. Work that isn't on GitHub is kept.`, "sessions.forget-settled");
+            cx.spawn(async () => this.askCleanUp());
           })
           .child("Clean up"));
       });
