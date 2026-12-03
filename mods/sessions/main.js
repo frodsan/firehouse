@@ -1096,8 +1096,8 @@ export default class Sessions extends View {
       // Clean up: the settled sessions leave the list at once, and their cleanup runs now instead of after the keep
       // time. "Clean up all" forces it; "Only the ones without changes" skips those the dialog named.
       const skip = new Set(job.skip ?? []);
-      const due = allSettled().filter((e) => !e.kept && !skip.has(e.key));
-      setShared("sessions.archive", allSettled().filter((e) => e.kept || skip.has(e.key)));
+      const due = allSettled().filter((e) => !skip.has(e.key));
+      setShared("sessions.archive", allSettled().filter((e) => skip.has(e.key)));
       cx.notify();
       let kept = 0;
       for (const entry of due) {
@@ -1647,7 +1647,7 @@ export default class Sessions extends View {
   // Clean up in Settled: checks every settled worktree for uncommitted changes, then asks. With none, a plain
   // confirm. With some, a dialog names them and offers to clean up all, or only the ones without changes.
   async askCleanUp() {
-    const due = allSettled().filter((e) => !e.kept);
+    const due = allSettled();
     const dirty = [];
     for (const e of due) {
       const r = e.cwd ? await exec("git", ["-C", e.cwd, "status", "--porcelain"]).catch(() => null) : null;
@@ -1656,7 +1656,7 @@ export default class Sessions extends View {
     const n = due.length;
     if (!dirty.length) {
       setShared("sessions.removing", { all: true, force: true });
-      return confirmRemove(`Clean up ${n} settled ${n === 1 ? "session" : "sessions"}?`, `Herdr deletes ${n === 1 ? "its worktree and conversation" : "their worktrees and conversations"} now. The branches stay, unless merged.`, "sessions.forget-settled");
+      return confirmRemove(`Remove ${n} settled ${n === 1 ? "session" : "sessions"}?`, `Herdr deletes ${n === 1 ? "its worktree and conversation" : "their worktrees and conversations"} now. The branches stay, unless merged.`, "sessions.forget-settled");
     }
     // Sized to its text: about 60 characters a line at 480px, as in the confirm dialog.
     const names = dirty.slice(0, 3).reduce((len, e) => len + e.name.length + 4, 0);
@@ -1676,14 +1676,14 @@ export default class Sessions extends View {
     const names = dirty.slice(0, 3).map((d) => `“${d.name}”`).join(", ") + (dirty.length > 3 ? ` and ${dirty.length - 3} more` : "");
     return v_flex().id("clean-up").size_full().p(22).gap(10).bg(t.popover).text_color(t.foreground)
       .on_key_down((e, cx) => { if (e.key === "escape") { close(); cx.stop_propagation(); } })
-      .child(div().text_size(16).font_semibold().child(`Clean up ${total} settled ${total === 1 ? "session" : "sessions"}?`))
-      .child(div().text_size(12.5).text_color(t.muted).child(`${dirty.length === 1 ? "One has" : `${dirty.length} have`} uncommitted changes: ${names}. Cleaning ${dirty.length === 1 ? "it" : "them"} up deletes those changes.`))
+      .child(div().text_size(16).font_semibold().child(`Remove ${total} settled ${total === 1 ? "session" : "sessions"}?`))
+      .child(div().text_size(12.5).text_color(t.muted).child(`${dirty.length === 1 ? "One has" : `${dirty.length} have`} uncommitted changes: ${names}. Removing ${dirty.length === 1 ? "it" : "them"} deletes those changes.`))
       .child(div().flex_1())
       .child(h_flex().gap(8).items_center()
         .child(button("clean-cancel", "Cancel", false, close))
         .child(div().flex_1())
         .when(clean > 0, (el) => el.child(button("clean-some", `Only the ${clean} without changes`, false, () => go({ skip: dirty.map((d) => d.key), force: true }))))
-        .child(button("clean-all", "Clean up all", true, () => go({ all: true, force: true }))));
+        .child(button("clean-all", "Remove all", true, () => go({ all: true, force: true }))));
   }
 
   sendToClaude(space, text) {
@@ -2348,30 +2348,17 @@ export default class Sessions extends View {
       .child(svg(ICON("check")).size(12).flex_none())
       .child(div().flex_1().font_medium().child(`Settled · ${entries.length}`))
       .map((el) => {
-        const kept = entries.filter((e) => e.kept).length;
-        if (!kept) return el;
-        return el.child(div().id("archive-remove-kept").flex_none().px(6).py(2).rounded(4).text_size(11.5).text_color(t.dim)
-          .hover((st) => st.bg(t.raised).text_color(t.foreground))
-          .tooltip("Remove the settled sessions whose worktrees Herdr kept, with their changes")
-          .on_click((_e, cx) => {
-            cx.stop_propagation();
-            setShared("sessions.removing", { keptAll: true });
-            confirmRemove(`Remove ${kept} kept ${kept === 1 ? "session" : "sessions"}?`, `Herdr deletes ${kept === 1 ? "its worktree" : "their worktrees"} with any uncommitted changes, and the Claude conversations. The branches stay, with their commits.`, "sessions.forget-settled");
-          })
-          .child(`Remove kept · ${kept}`));
-      })
-      .map((el) => {
         // Clean up shows only while Settled is open, next to the sessions it would clean up.
-        const due = entries.filter((e) => !e.kept).length;
+        const due = entries.length;
         if (!due || !open) return el;
         return el.child(div().id("archive-clean-up").flex_none().px(6).py(2).rounded(4).text_size(11.5).text_color(t.dim)
           .hover((st) => st.bg(t.raised).text_color(t.foreground))
-          .tooltip("Delete the worktrees and conversations of all settled sessions now, instead of after the keep time")
+          .tooltip("Remove all settled sessions now: their worktrees and conversations, instead of after the keep time")
           .on_click((_e, cx) => {
             cx.stop_propagation();
             cx.spawn(async () => this.askCleanUp());
           })
-          .child("Clean up"));
+          .child("Remove all"));
       });
     if (!open) return [head];
     return [head, ...entries.map((entry) => h_flex().id(`archived-${entry.key}`).px(8).py(5).gap(8).items_center().rounded(6).hover((st) => st.bg(t.hover))
@@ -2389,11 +2376,13 @@ export default class Sessions extends View {
         .child(svg(ICON("restore")).size(12)))
       .child(div().id(`forget-${entry.key}`).flex_none().p(3).rounded(4).text_color(t.dim).tooltip("Remove now: deletes its worktree and Claude conversation")
         .hover((st) => st.bg(t.raised).text_color(t.foreground))
-        .on_click(() => {
-          setShared("sessions.removing", { settled: entry.key, force: Boolean(entry.kept) });
-          if (entry.kept) confirmRemove("Remove settled session?", `“${entry.name}” has ${entry.kept}. Herdr deletes its worktree with them, and its Claude conversation. The branch stays, with its commits.`, "sessions.forget-settled");
-          else confirmRemove("Remove settled session now?", `Herdr deletes the worktree and Claude conversation of “${entry.name}”. A worktree with uncommitted changes or unpushed commits stays. The branch stays.`, "sessions.forget-settled");
-        })
+        .on_click((_e, cx) => cx.spawn(async () => {
+          // Like Remove on a live session: check first, say what is lost, then delete everything on Confirm.
+          const r = entry.cwd ? await exec("git", ["-C", entry.cwd, "status", "--porcelain"]).catch(() => null) : null;
+          const lose = r?.code === 0 && r.stdout.trim() ? "\n\nIt has uncommitted changes. They are deleted too." : "";
+          setShared("sessions.removing", { settled: entry.key, force: true });
+          confirmRemove("Remove settled session?", `Herdr deletes the worktree and conversation of “${entry.name}”.${lose}`, "sessions.forget-settled");
+        }))
         .child(svg("mods/workspace-chrome/x.svg").size(11))))];
   }
 
