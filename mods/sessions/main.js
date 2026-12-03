@@ -2285,8 +2285,9 @@ export default class Sessions extends View {
           .child(`Remove kept · ${kept}`));
       })
       .map((el) => {
+        // Clean up shows only while Settled is open, next to the sessions it would clean up.
         const due = entries.filter((e) => !e.kept).length;
-        if (!due) return el;
+        if (!due || !open) return el;
         return el.child(div().id("archive-clean-up").flex_none().px(6).py(2).rounded(4).text_size(11.5).text_color(t.dim)
           .hover((st) => st.bg(t.raised).text_color(t.foreground))
           .tooltip("Delete the worktrees and conversations of all settled sessions now, instead of after the keep time")
