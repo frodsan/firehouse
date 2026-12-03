@@ -11,7 +11,7 @@ Read ~/.config/herdr-app/AGENTS.md, then add this layout from its latest release
 ### New features
 
 - When you comment on a changed line in a review, "Suggest" adds a GitHub suggestion with that line, ready to edit.
-- Comment boxes in a review have a formatting toolbar like GitHub's, with headings, bold, lists, links, mentions and more.
+- Comment boxes in a review have a formatting toolbar like GitHub's, with bold, quote, code, link and list.
 
 ### Enhancements
 

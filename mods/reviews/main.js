@@ -1249,27 +1249,17 @@ export default class Reviews extends View {
     const nl = v.indexOf("\n", end > start && v[end - 1] === "\n" ? end - 1 : end);
     const lineEnd = nl === -1 ? v.length : nl;
     const prefix = (mark) => {
-      const lines = v.slice(lineStart, lineEnd).split("\n");
-      const text = lines.map((line, i) => `${mark(i)}${line}`).join("\n");
+      const text = v.slice(lineStart, lineEnd).split("\n").map((line) => `${mark}${line}`).join("\n");
       put(lineStart, lineEnd, text, text.length, text.length);
     };
     if (kind === "bold") wrap("**", "**");
-    else if (kind === "italic") wrap("_", "_");
     else if (kind === "code") picked.includes("\n") ? wrap("```\n", "\n```") : wrap("`", "`");
     else if (kind === "link") {
       const text = `[${picked}](url)`;
       put(start, end, text, picked ? text.length - 4 : 1, picked ? text.length - 1 : 1);
     }
-    else if (kind === "heading") prefix(() => "### ");
-    else if (kind === "quote") prefix(() => "> ");
-    else if (kind === "list") prefix(() => "- ");
-    else if (kind === "numbered") prefix((i) => `${i + 1}. `);
-    else if (kind === "task") prefix(() => "- [ ] ");
-    else if (kind === "mention" || kind === "reference") {
-      // After a word, a space comes first, so the @ or # starts a new word.
-      const text = `${start > 0 && /\S/.test(v[start - 1]) ? " " : ""}${kind === "mention" ? "@" : "#"}${picked}`;
-      put(start, end, text, text.length, text.length);
-    }
+    else if (kind === "quote") prefix("> ");
+    else if (kind === "list") prefix("- ");
     else if (kind === "suggest") {
       const before = v.slice(0, start).replace(/\s+$/, "");
       const block = `${before ? "\n\n" : ""}\`\`\`suggestion\n${suggestion ?? ""}\n\`\`\`\n`;
@@ -1281,9 +1271,7 @@ export default class Reviews extends View {
   toolbar(t, state, key, suggestion) {
     const tools = [
       ...(suggestion !== null ? [["suggest", "Suggest a change to this line"], null] : []),
-      ["heading", "Heading"], ["bold", "Bold"], ["italic", "Italic"], ["quote", "Quote"], ["code", "Code"], ["link", "Link"], null,
-      ["list", "Unordered list"], ["numbered", "Numbered list"], ["task", "Task list"], null,
-      ["mention", "Mention"], ["reference", "Reference"],
+      ["bold", "Bold"], ["quote", "Quote"], ["code", "Code"], ["link", "Link"], ["list", "Unordered list"],
     ];
     return h_flex().gap(1).items_center().children(tools.map((tool, i) => !tool
       ? div().w(1).h(14).mx(4).bg(t.border)
