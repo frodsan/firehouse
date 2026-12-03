@@ -61,7 +61,8 @@ const watchEntry = (url) => { const e = watched()[url]; return e && !e.remove ? 
 // In progress: pull requests you only commented on. GitHub counts a comment as a review and drops the request, but
 // you are not done until you approve or request changes. They wait under Awaiting reply, and come back to the
 // waiting ones, tagged "new reply", when someone else comments or replies after you (replied, set on each refresh).
-const inProgress = () => Object.values(settledReviews()).filter((e) => e.reason === "commented" && !watchEntry(e.pr.url)).map((e) => ({ ...e.pr, inProgress: true, replied: Boolean(e.replied) }));
+// Review again, from the right-click menu on a recently reviewed one, marks it again: it waits like one with a reply.
+const inProgress = () => Object.values(settledReviews()).filter((e) => e.reason === "commented" && !watchEntry(e.pr.url)).map((e) => ({ ...e.pr, inProgress: true, replied: Boolean(e.replied || e.again), again: Boolean(e.again) }));
 const updateWatched = (url, change) => setShared(WATCHED, { ...watched(), [url]: { ...watched()[url], ...change } });
 const kickWatched = () => setShared("reviews.watchKick", Date.now());
 function setWatched(pr, on) {
@@ -408,9 +409,11 @@ export default class Reviews extends View {
           progress.forEach(([url, e], i) => {
             const node = nodes[`p${i}`];
             if (!node) return;
-            const mine = node.viewerLatestReview?.state;
+            // For one you put back with Review again, only a review after that moment counts.
+            const reviewedAt = Date.parse(node.viewerLatestReview?.submittedAt ?? "") || 0;
+            const mine = !e.again || reviewedAt > e.at ? node.viewerLatestReview?.state : null;
             const reason = node.state === "MERGED" ? "merged" : node.state === "CLOSED" ? "closed" : mine === "APPROVED" ? "approved" : mine === "CHANGES_REQUESTED" ? "changes requested" : null;
-            if (reason) { settled[url] = { ...e, reason, at: fetchedAt }; return; }
+            if (reason) { settled[url] = { ...e, reason, again: false, replied: false, at: fetchedAt }; return; }
             // Something new from someone else after your last review: a pull request comment, or the last word in a thread.
             const since = Date.parse(node.viewerLatestReview?.submittedAt ?? "") || e.at;
             const others = [...(node.comments?.nodes ?? []), ...(node.reviewThreads?.nodes ?? []).map((th) => th.comments?.nodes?.[0]).filter(Boolean)];
@@ -457,9 +460,14 @@ export default class Reviews extends View {
       .child(item("watch", watchEntry(pr.url) ? "Unpin" : "Pin", "mods/workspace-chrome/pin.svg", () => setWatched(pr, !watchEntry(pr.url))))
       .when(Boolean(watchEntry(pr.url)), (el) => el.child(item("merge", merging(watchEntry(pr.url)) ? "Stop merge when ready" : "Merge when ready", SICON("pr-merged"),
         () => setMerge(pr.url, !merging(watchEntry(pr.url))))))
+      .when(Boolean(settledReviews()[pr.url]) && settledReviews()[pr.url].reason !== "commented", (el) => el.child(item("again", "Review again", ICON("refresh"), () => {
+        const all = { ...settledReviews() };
+        all[pr.url] = { ...all[pr.url], reason: "commented", again: true, at: Date.now() };
+        setShared("reviews.settled", all);
+      })))
       .when(settledReviews()[pr.url]?.reason === "commented", (el) => el.child(item("reviewed", "Mark as reviewed", SICON("check"), () => {
         const all = { ...settledReviews() };
-        all[pr.url] = { ...all[pr.url], reason: "reviewed", at: Date.now() };
+        all[pr.url] = { ...all[pr.url], reason: "reviewed", again: false, replied: false, at: Date.now() };
         setShared("reviews.settled", all);
       })))
       .child(div().my(4).h(1).bg(t.border))
@@ -534,7 +542,7 @@ export default class Reviews extends View {
         .child(svg(ICON(pr.isDraft ? "pr-draft" : "pr-open")).size(13).flex_none().text_color(pr.isDraft ? t.dim : t.done))
         .child(v_flex().flex_1().min_w(0)
           .child(div().truncate().text_size(13).text_color(t.foreground).child(pr.title))
-          .child(div().truncate().text_size(11).text_color(t.dim).child(isSnoozed(pr) ? `${base(pr.repo)}#${pr.number} · until ${when(snoozedUntil(pr))}` : `${grouped ? "" : base(pr.repo)}#${pr.number} · @${pr.author} · ${pr.inProgress ? (pr.replied ? "new reply" : "commented") : ago(pr.updatedAt)}`)));
+          .child(div().truncate().text_size(11).text_color(t.dim).child(isSnoozed(pr) ? `${base(pr.repo)}#${pr.number} · until ${when(snoozedUntil(pr))}` : `${grouped ? "" : base(pr.repo)}#${pr.number} · @${pr.author} · ${pr.inProgress ? (pr.again ? "review again" : pr.replied ? "new reply" : "commented") : ago(pr.updatedAt)}`)));
     };
     const settledRow = (e) => h_flex().id(`review-settled-${e.pr.url}`).px(8).py(5).gap(8).items_center().rounded(6).cursor_pointer()
       .when(e.pr.url === selected, (el) => el.bg(t.selected)).when(e.pr.url !== selected, (el) => el.hover((st) => st.bg(t.hover)))

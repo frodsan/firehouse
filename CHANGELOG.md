@@ -12,6 +12,7 @@ Read ~/.config/herdr-app/AGENTS.md, then add this layout from its latest release
 
 - Recently reviewed in Reviews has a "Clear" button.
 - You can edit your own comments in a review.
+- "Review again" in the right-click menu brings a recently reviewed pull request back to the top.
 - Archived in Chats has a "Remove all" button.
 - The right-click menu on a session or a review has "Copy GitHub URL", next to "Open on GitHub". Comments in a review have it too.
 
