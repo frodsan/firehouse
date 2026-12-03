@@ -449,7 +449,8 @@ export default class Reviews extends View {
     });
   }
 
-  folded(id, icon, title, rows, t, openByDefault = false) {
+  // action: { label, tip, onClick } shows a small button in the header while the group is open.
+  folded(id, icon, title, rows, t, openByDefault = false, action = null) {
     if (!rows.length) return [];
     const stored = localStorage.getItem(`reviews.${id}.open`);
     const open = stored === null ? openByDefault : stored === "1";
@@ -457,7 +458,11 @@ export default class Reviews extends View {
       .on_click((_e, cx) => { localStorage.setItem(`reviews.${id}.open`, open ? "0" : "1"); cx.notify(); })
       .child(svg(ICON(open ? "chevron-down" : "chevron-right")).size(12).flex_none())
       .child(svg(icon).size(12).flex_none())
-      .child(div().flex_1().font_medium().child(`${title} · ${rows.length}`));
+      .child(div().flex_1().font_medium().child(`${title} · ${rows.length}`))
+      .when(Boolean(action) && open, (el) => el.child(div().id(`reviews-${id}-action`).flex_none().px(6).py(2).rounded(4).text_size(11.5).text_color(t.dim)
+        .hover((st) => st.bg(t.raised).text_color(t.foreground)).tooltip(action.tip)
+        .on_click((_e, cx) => { cx.stop_propagation(); action.onClick(); cx.notify(); })
+        .child(action.label)));
     return open ? [head, ...rows] : [head];
   }
 
@@ -529,7 +534,15 @@ export default class Reviews extends View {
         .children(this.folded("watching", "mods/workspace-chrome/pin.svg", "Watching", following.map(watchRow), t, true))
         .children(this.folded("drafts", ICON("pr-draft"), "Drafts", drafts.map((pr) => row(pr)), t))
         .children(this.folded("snoozed", ICON("clock"), "Snoozed", sleeping.map((pr) => row(pr)), t))
-        .children(this.folded("settled", SICON("check"), "Recently reviewed", done.map(settledRow), t)));
+        .children(this.folded("settled", SICON("check"), "Recently reviewed", done.map(settledRow), t, false, {
+          label: "Clear",
+          tip: "Clear the pull requests you reviewed from this list. Watched ones stay.",
+          onClick: () => {
+            const shown = new Set(done.map((e) => e.pr.url));
+            setShared("reviews.settled", Object.fromEntries(Object.entries(settledReviews()).filter(([url]) => !shown.has(url))));
+            if (shown.has(shared("reviews.selected"))) setShared("reviews.selected", null);
+          },
+        })));
   }
 
   async identity(org) {
