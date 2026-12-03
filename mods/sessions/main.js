@@ -1246,13 +1246,15 @@ export default class Sessions extends View {
     }
     if (command === "requests") return this.runRequests(cx);
     if (command === "autofix-now") {
-      // Run now: a round right away, even after needs you or a pause. It starts the round count again.
+      // Run now: a round right away, even after needs you or a pause. It starts the round count again and forgets
+      // what it already tried, so failing checks and open threads go to the agent again. 👎 warnings stay handled.
       const space = this.active();
       if (!space) return;
       const config = map("pr.autoFix")[space.id];
       if (config) {
         const { paused, ...rest } = config;
-        setShared("pr.autoFix", { ...map("pr.autoFix"), [space.id]: { ...rest, rounds: 0 } });
+        const handled = (rest.handled ?? []).filter((key) => key.startsWith("dislike:"));
+        setShared("pr.autoFix", { ...map("pr.autoFix"), [space.id]: { ...rest, handled, rounds: 0 } });
         const status = { ...map("pr.autoFixStatus") };
         if (status[space.id]?.state === "needs_you") { delete status[space.id]; setShared("pr.autoFixStatus", status); }
       }
@@ -1583,7 +1585,9 @@ export default class Sessions extends View {
           this.setAutoFixOffer(id, null);
           if (config.number !== state.number) setShared("pr.autoFix", { ...map("pr.autoFix"), [id]: base });
           await this.markReady(row, state);
-          setFixWhy(id, "watching", state.pending ? "Nothing failing yet. Checks are still running." : "Nothing to fix.");
+          // Each failing check and thread goes to the agent once per commit. Say so when that is why nothing runs.
+          const tried = state.failing.length || state.threads.length || state.conflict;
+          setFixWhy(id, "watching", tried ? "It already sent this commit's failures and comments. It tries again after a new push or comment, or with Run now." : state.pending ? "Nothing failing yet. Checks are still running." : "Nothing to fix.");
           continue;
         }
         const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
@@ -2849,7 +2853,10 @@ export default class Sessions extends View {
         const on = !map("pr.autoFix")[id];
         setAutoFix(id, on);
         // Turning it on for a pull request opens the panel on that session, where auto-fix shows what it does.
-        if (on && url) { run("space.select", { id }); run("layout.select", { stack: "panel-body", child: "pull-request" }); run("layout.show", { id: "panel" }); }
+        if (on && url) {
+          setShared("panel.want", { space: id, child: "pull-request", at: Date.now() });
+          run("space.select", { id }); run("layout.select", { stack: "panel-body", child: "pull-request" }); run("layout.show", { id: "panel" });
+        }
       }, ICON("wrench"))))
       .when(open && (!p.menu.entry?.pr?.stacked || autoMerge), (el) => el.child(toggle("auto-merge", "Merge", autoMerge, () => request({ kind: "automerge", entry: p.menu.entry, on: !autoMerge }), ICON("git-merge-queue"))))
       .when(Boolean(url), (el) => el.child(toggle("auto-settle", "Settle", !noAutoSettle, () => {

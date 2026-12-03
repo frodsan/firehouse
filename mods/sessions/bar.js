@@ -19,6 +19,13 @@ export function initBar(view) {
 function syncPanel(view, space, panel, body, enabled) {
   if (!space || !panel) return;
   const now = panel.hidden ? null : body?.active ?? null;
+  // Someone asked to open a panel on this session, like turning on auto-fix from the right-click menu: show it
+  // instead of restoring the session's saved panel. The request lasts 3 seconds, in the shared key panel.want.
+  const asked = shared("panel.want");
+  if (asked && asked.space === space.id && Date.now() - asked.at < 3000) {
+    view.panels[space.id] = asked.child;
+    setShared("panel.want", null);
+  }
   if (space.id !== view.space) {
     const first = view.space === undefined;
     view.space = space.id; view.pending = null;

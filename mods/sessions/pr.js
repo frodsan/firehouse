@@ -55,6 +55,9 @@ function place(s, ps) {
   return ps.find((p) => tabs.has(p.tab) && p.cwd)?.cwd || s.folder || home();
 }
 
+// "just now" under a minute, else "3m ago".
+const since = (ms) => (Date.now() - ms < 60000 ? "just now" : `${ago(new Date(ms).toISOString())} ago`);
+
 function ago(iso) {
   const d = (Date.now() - new Date(iso).getTime()) / 1000;
   return d < 3600 ? `${Math.max(1, Math.round(d / 60))}m` : d < 86400 ? `${Math.round(d / 3600)}h` : `${Math.round(d / 86400)}d`;
@@ -353,7 +356,7 @@ export class PullRequestPanel {
     if (config.paused) return { short: "paused", color: t.blocked, attentionAt: status?.at ?? config.round?.at ?? 1, text: `Paused: ${config.paused}. Run now starts it again.` };
     if (status?.state === "needs_you") return { short: "needs you", color: t.blocked, attentionAt: status.at, text: `Needs you: ${status.reason || "the agent asked a question"}.` };
     const fresh = config.round && Date.now() - config.round.at < 3 * 60 * 60000 && !status;
-    if (fresh) return { short: "running", color: t.working, attentionAt: config.round.at, text: why?.state === "fixing" ? `${why.text.replace(/\.$/, "")}, started ${ago(new Date(config.round.at).toISOString())} ago.` : `Fixing ${config.round.kinds.join(", ")}.` };
+    if (fresh) return { short: "running", color: t.working, attentionAt: config.round.at, text: why?.state === "fixing" ? `${why.text.replace(/\.$/, "")}, started ${since(config.round.at)}.` : `Fixing ${config.round.kinds.join(", ")}.` };
     const passAt = shared("pr.autoFixPassAt") ?? 0;
     const minutes = Math.max(1, Math.ceil((passAt + 2 * 60000 - Date.now()) / 60000));
     const next = passAt ? ` Next check in ${minutes} min.` : "";
@@ -365,7 +368,7 @@ export class PullRequestPanel {
   fixPanel(id, fix, t) {
     const rounds = shared("pr.autoFixRounds")?.[id] ?? [];
     const open = localStorage.getItem("autofix.rounds.open") === "1";
-    const when = (ms) => `${ago(new Date(ms).toISOString())} ago`;
+    const when = since;
     return v_flex().pl(29).pr(8).pb(6).gap(4).text_size(11.5)
       .child(h_flex().gap(6).items_start()
         .child(div().flex_none().mt(4).size(6).rounded(3).bg(fix.color))
