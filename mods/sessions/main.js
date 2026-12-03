@@ -2432,18 +2432,26 @@ export default class Sessions extends View {
     const url = shared("sessions.checkout")?.url;
     if (!url) return;
     setShared("sessions.checkout", null);
-    const [, , repo] = url.match(PR_LINK) ?? [];
+    const [, owner, repo] = url.match(PR_LINK) ?? [];
     const ps = panes();
     const rows = spaces().filter((sp) => !isSideSpace(sp)).map((sp) => this.info(sp, ps));
     const open = rows.find((r) => r.pr?.url === url);
     if (open) { this.showView("work"); run("space.select", { id: open.s.id }); return this.openClaude(open.s, cx); }
     const folders = [...new Set([...rows.map((r) => r.folderKey), ...(shared("sessions.folders") ?? [])])].filter((key) => JSON.parse(key)[1] !== home());
-    const folderKey = folders.find((key) => base(JSON.parse(key)[1]).toLowerCase() === (repo ?? "").toLowerCase());
-    if (!folderKey) return notify({ title: `No ${repo} folder in Sessions`, body: "Add the repo's folder in Sessions, then press Check out again.", level: "warning" });
-    const [machine, folder] = JSON.parse(folderKey);
     this.showView("work");
     cx.spawn(async () => {
       try {
+        // The folder whose origin is this repo on GitHub, so a clone with another folder name works too. Else, by name.
+        let folderKey = null;
+        for (const key of folders) {
+          const [on, path] = JSON.parse(key);
+          const r = await exec("git", ["-C", path, "remote", "get-url", "origin"], { on: on ?? undefined }).catch(() => null);
+          const m = r?.code === 0 ? r.stdout.trim().match(/github\.com[:/]([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/) : null;
+          if (m && m[1].toLowerCase() === (owner ?? "").toLowerCase() && m[2].toLowerCase() === (repo ?? "").toLowerCase()) { folderKey = key; break; }
+        }
+        folderKey ??= folders.find((key) => base(JSON.parse(key)[1]).toLowerCase() === (repo ?? "").toLowerCase());
+        if (!folderKey) return notify({ title: `No ${owner}/${repo} folder in Sessions`, body: "Add the repo's folder in Sessions, then press Check out again.", level: "warning" });
+        const [machine, folder] = JSON.parse(folderKey);
         const dir = `${appHome()}/data/new-session`;
         await exec("mkdir", ["-p", dir]);
         const scriptPath = `${dir}/start.sh`;
