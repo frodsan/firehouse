@@ -209,8 +209,10 @@ export function toolPane(kind, s, ps = panes()) {
   return id ? ps.find((p) => p.pane === id) ?? null : null;
 }
 const autoNotify = (n) => (conf().autoToasts ? notify(n) : null);
+// Herdr's confirm dialog has a fixed height, so it grows with its text: 180px holds 3 lines of about 52 characters.
+const confirmHeight = (detail) => 114 + 22 * Math.max(3, Math.ceil(String(detail ?? "").length / 52));
 const confirmRemove = (title, detail, name, args = {}) =>
-  openOverlay({ mod: "confirm", kind: "dialog", width: 420, height: 180, props: { title, detail, command: { name, args } } });
+  openOverlay({ mod: "confirm", kind: "dialog", width: 420, height: confirmHeight(detail), props: { title, detail, command: { name, args } } });
 const dayAt = (days, hour, minute = 0) => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), d.getDate() + days, hour, minute).getTime(); };
 const DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const SNOOZE = [

@@ -278,9 +278,11 @@ export default class Chats extends View {
 
   confirmRemove(chat) {
     setShared("chats.removing", chat.id);
-    openOverlay({ mod: "confirm", kind: "dialog", width: 420, height: 180, props: {
+    const detail = `Herdr closes “${chat.name}” and moves its Claude conversation to the Trash.`;
+    // The confirm dialog has a fixed height, so it grows with the text: 180px holds 3 lines of about 52 characters.
+    openOverlay({ mod: "confirm", kind: "dialog", width: 420, height: 114 + 22 * Math.max(3, Math.ceil(detail.length / 52)), props: {
       title: "Remove chat?",
-      detail: `Herdr closes “${chat.name}” and moves its Claude conversation to the Trash.`,
+      detail,
       command: { name: "chats.remove", args: {} },
     } });
   }
