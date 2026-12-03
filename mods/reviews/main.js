@@ -19,8 +19,8 @@ const REVIEWS_QUERY = `query {
       number title url isDraft createdAt updatedAt body additions deletions changedFiles headRefName baseRefName headRefOid reviewDecision
       author { login ... on User { name } }
       repository { nameWithOwner }
-      latestReviews(first: 20) { nodes { state author { __typename login } } }
-      reviewRequests(first: 20) { nodes { asCodeOwner requestedReviewer { ... on User { login } ... on Team { slug } } } }
+      latestReviews(first: 20) { nodes { state author { __typename login } onBehalfOf(first: 5) { nodes { slug name } } } }
+      reviewRequests(first: 20) { nodes { asCodeOwner requestedReviewer { ... on User { login } ... on Bot { login } ... on Team { slug name } } } }
       commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
     } }
   }
@@ -371,8 +371,8 @@ export default class Reviews extends View {
           additions: n.additions, deletions: n.deletions, changedFiles: n.changedFiles, headRefName: n.headRefName, baseRefName: n.baseRefName,
           headRefOid: n.headRefOid, reviewDecision: n.reviewDecision, author: n.author?.login ?? "ghost", authorName: n.author?.name || null,
           repo: n.repository.nameWithOwner,
-          reviews: n.latestReviews.nodes.map((v) => ({ state: v.state, author: v.author?.login ?? "ghost", bot: isBot(v.author) })),
-          requested: (n.reviewRequests?.nodes ?? []).map((q) => ({ name: q.requestedReviewer?.login ?? (q.requestedReviewer?.slug ? `team ${q.requestedReviewer.slug}` : null), owner: Boolean(q.asCodeOwner) })).filter((q) => q.name),
+          reviews: n.latestReviews.nodes.map((v) => ({ state: v.state, author: v.author?.login ?? "ghost", bot: isBot(v.author), teams: (v.onBehalfOf?.nodes ?? []).map((t) => ({ slug: t.slug, name: t.name })) })),
+          requested: (n.reviewRequests?.nodes ?? []).map((q) => ({ name: q.requestedReviewer?.login ?? (q.requestedReviewer?.slug ? `team ${q.requestedReviewer.slug}` : null), owner: Boolean(q.asCodeOwner), team: q.requestedReviewer?.slug ? { slug: q.requestedReviewer.slug, name: q.requestedReviewer.name } : null })).filter((q) => q.name),
           ci: n.commits.nodes[0]?.commit.statusCheckRollup?.state ?? null,
         }));
         // GitHub's search can lag: a pull request you just reviewed may still show as asking you. With no open
@@ -990,22 +990,94 @@ export default class Reviews extends View {
       .child(card("comments", "Comments", threadNote, null, segments([[threads.length - open, t.done], [open, t.dim]]), () => { this.tab = "files"; localStorage.setItem("tab", "files"); this.fileFilter = open ? "unresolved" : this.fileFilter; this.toggled = new Set(); }, threads.length ? `${threads.length - open} resolved, ${open} unresolved` : null))
       .child(div().w(1).h_full().flex_none().bg(t.border))
       .child(card("approvals", "Approvals", approvalNote, changes ? t.blocked : null, segments([[approved, t.done], [changes, t.blocked], [missing, t.dim]]), () => { this.approvalsOpen = !this.approvalsOpen; }));
-    const label = { APPROVED: ["approved", t.done, "check"], CHANGES_REQUESTED: ["requested changes", t.blocked, "x"], COMMENTED: ["left a comment", t.dim, "overview"], DISMISSED: ["had a review dismissed", t.dim, null] };
-    const person = (id, name, text, color, icon, note) => h_flex().id(`approval-${id}`).px(14).py(7).gap(10).items_center().text_size(12.5)
-      .child(div().flex_none().font_semibold().text_color(t.foreground).child(name))
-      .child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(text))
-      .when(Boolean(note), (el) => el.child(div().flex_none().px(6).rounded(8).bg(t.raised).text_size(11).text_color(t.muted).child(note ?? "")))
-      .child(icon ? svg(ICON(icon)).size(13).flex_none().text_color(color) : div().size(8).flex_none().rounded(4).bg(color));
-    const waiting = (pr.requested ?? []).filter((q) => !people.some((r) => r.author === q.name));
-    const bots = (pr.reviews ?? []).filter((r) => r.bot);
-    const panel = v_flex().py(4)
-      .children(waiting.map((q, i) => person(`req-${i}`, q.name, "has been requested to review", t.working, null, q.owner ? "owner" : null)))
-      .children(people.map((r, i) => person(`rev-${i}`, r.author, (label[r.state] ?? ["reviewed"])[0], (label[r.state] ?? [null, t.dim])[1], (label[r.state] ?? [])[2] ?? null, null)))
-      .children(bots.map((r, i) => person(`bot-${i}`, r.author, (label[r.state] ?? ["reviewed"])[0], t.dim, (label[r.state] ?? [])[2] ?? null, "bot")))
-      .when(!waiting.length && !people.length && !bots.length, (el) => el.child(div().px(14).py(8).text_size(12.5).text_color(t.dim).child("No reviewers yet.")));
+    const panel = this.reviewersPanel(t, pr, cx);
     return v_flex().rounded(10).border_1().border_color(t.border).overflow_hidden()
       .child(bar)
       .when(Boolean(this.approvalsOpen), (el) => el.child(div().h(1).bg(t.border)).child(panel));
+  }
+
+  // The members of a team, from GitHub, kept for a day. Null until they load, or when GitHub does not say.
+  teamMembers(org, slug, cx) {
+    this.teams ??= {};
+    const key = `${org}/${slug}`;
+    const cached = this.teams[key];
+    if (cached && (cached.loading || Date.now() - cached.at < DAY_MS)) return cached.members ?? null;
+    this.teams[key] = { loading: true, members: cached?.members ?? null, at: Date.now() };
+    cx.spawn(async (cx) => {
+      const r = await exec("gh", ["api", `orgs/${org}/teams/${slug}/members?per_page=100`, "--jq", ".[].login"]).catch(() => null);
+      this.teams[key] = { members: r?.code === 0 ? r.stdout.split("\n").filter(Boolean) : null, at: Date.now() };
+      cx.notify();
+    });
+    return this.teams[key].members;
+  }
+
+  // The reviewers, laid out like GitHub's Reviewers list: each team with the people who reviewed for it and
+  // its members who still have to review, then the people on their own. A dot waits for a review, an icon
+  // shows the latest one.
+  reviewersPanel(t, pr, cx) {
+    const reviews = pr.reviews ?? [];
+    // Lists saved before teams had their own field name them "team <slug>".
+    const requested = (pr.requested ?? []).map((q) => q.team || !q.name.startsWith("team ") ? q : { ...q, team: { slug: q.name.slice(5), name: null } });
+    const teams = new Map();
+    for (const q of requested.filter((q) => q.team)) teams.set(q.team.slug, { ...q.team, owner: q.owner, waiting: true });
+    for (const r of reviews) for (const tm of r.teams ?? []) if (!teams.has(tm.slug)) teams.set(tm.slug, { ...tm, owner: false, waiting: false });
+    const users = new Map();
+    for (const r of reviews) users.set(r.author, { login: r.author, bot: r.bot, state: r.state, teams: (r.teams ?? []).map((tm) => tm.slug), waiting: false, owner: false });
+    for (const q of requested.filter((q) => !q.team)) {
+      const u = users.get(q.name);
+      users.set(q.name, { login: q.name, bot: u?.bot ?? false, state: u?.state ?? null, teams: u?.teams ?? [], waiting: true, owner: q.owner });
+    }
+    // A waiting reviewer who is in a listed team goes under that team, as on GitHub.
+    const org = pr.repo.split("/")[0];
+    for (const u of users.values()) {
+      if (!u.waiting || u.teams.some((slug) => teams.has(slug))) continue;
+      const tm = [...teams.values()].find((tm) => (this.teamMembers(org, tm.slug, cx) ?? []).includes(u.login));
+      if (tm) u.teams = [...u.teams, tm.slug];
+    }
+    const mark = { APPROVED: ["check", t.done, "Approved"], CHANGES_REQUESTED: ["x", t.blocked, "Requested changes"], COMMENTED: ["overview", t.dim, "Left a comment"], DISMISSED: ["overview", t.dim, "Review dismissed"] };
+    const dot = (tip) => div().id(`dot-${tip}`).size(16).flex_none().flex().items_center().justify_center().tooltip("Waiting for a review").child(div().size(8).rounded(4).bg(t.working));
+    const icon = (id, name, color, tip) => div().id(id).size(16).flex_none().flex().items_center().justify_center().tooltip(tip).child(svg(ICON(name)).size(14).text_color(color));
+    const userRow = (u, nested, last) => {
+      const m = u.waiting ? null : mark[u.state];
+      const again = !u.waiting && !u.bot && u.login !== this.login && u.login !== pr.author;
+      return h_flex().id(`reviewer-${u.login}`).h(30).pr(14).pl(nested ? 0 : 14).gap(10).items_center().text_size(12.5)
+        .when(nested, (el) => el.child(div().w(24).h_full().flex_none().relative()
+          .child(div().absolute().left(21).top(0).w(1).h(last ? "50%" : "100%").bg(t.border))
+          .child(div().absolute().left(21).top("50%").w(9).h(1).bg(t.border))))
+        .child(u.waiting ? dot(u.login) : m ? icon(`state-${u.login}`, m[0], m[1], m[2]) : div().size(16).flex_none())
+        .child(div().flex_1().min_w(0).truncate().font_semibold().text_color(t.foreground).child(u.login))
+        .when(u.owner && u.waiting, (el) => el.child(div().flex_none().px(6).rounded(8).bg(t.raised).text_size(11).text_color(t.muted).child("owner")))
+        .when(again, (el) => el.child(div().id(`again-${u.login}`).p(2).rounded(5).flex_none().cursor_pointer().text_color(t.dim).hover((st) => st.bg(t.hover).text_color(t.foreground))
+          .tooltip("Request a review again").on_click((_e, cx) => this.requestAgain(pr, u.login, cx))
+          .child(svg(ICON("refresh")).size(14))));
+    };
+    const rows = [];
+    for (const tm of teams.values()) {
+      rows.push(h_flex().id(`team-${tm.slug}`).h(30).px(14).gap(10).items_center().text_size(12.5)
+        .child(tm.waiting && tm.owner ? icon(`owner-${tm.slug}`, "shield", t.dim, "Code owner review required") : tm.waiting ? dot(tm.slug) : div().size(16).flex_none())
+        .child(div().flex_1().min_w(0).truncate().font_semibold().text_color(t.foreground).child(tm.name || tm.slug)));
+      const members = [...users.values()].filter((u) => u.teams.includes(tm.slug));
+      members.forEach((u, i) => rows.push(userRow(u, true, i === members.length - 1)));
+    }
+    const alone = [...users.values()].filter((u) => !u.teams.some((slug) => teams.has(slug)));
+    alone.sort((a, b) => Number(a.bot) - Number(b.bot));
+    for (const u of alone) rows.push(userRow(u, false, false));
+    return v_flex().py(6)
+      .children(rows)
+      .when(!rows.length, (el) => el.child(div().px(14).py(8).text_size(12.5).text_color(t.dim).child("No reviewers yet.")));
+  }
+
+  // Asks a reviewer for a new review, like GitHub's re-request button.
+  requestAgain(pr, login, cx) {
+    cx.spawn(async (cx) => {
+      const r = await exec("gh", ["api", "-X", "POST", `repos/${pr.repo}/pulls/${pr.number}/requested_reviewers`, "-f", `reviewers[]=${login}`]).catch(() => null);
+      if (r?.code !== 0) { notify({ title: `Could not ask ${login} again`, body: (r?.stderr ?? "").trim().split("\n").pop() || "GitHub refused the request.", level: "error" }); return; }
+      notify({ title: `Asked ${login} for a review`, level: "success", timeout: 3000 });
+      const list = shared("reviews.list");
+      if (list?.items) setShared("reviews.list", { ...list, items: list.items.map((p) => p.url === pr.url ? { ...p, requested: [...(p.requested ?? []), { name: login, owner: false, team: null }] } : p) });
+      setShared("reviews.refresh", Date.now());
+      cx.notify();
+    });
   }
 
   checkCount(pr) {
