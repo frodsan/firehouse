@@ -1217,6 +1217,7 @@ export default class Sessions extends View {
           if (job.kind === "automerge") await setAutoMerge(job.entry, job.on);
           if (job.kind === "ready") await markReadyNow(job.entry);
           if (job.kind === "reopen") await reopenNow(job.entry);
+          if (job.kind === "remove-ask") await this.askRemove(job.entry);
 
         } catch (e) {
           notify({ title: { automerge: "Could not change auto-merge", ready: "Could not mark ready for review", reopen: "Could not reopen the pull request" }[job.kind] ?? "Could not settle", body: e.message, level: "error" });
@@ -1259,9 +1260,15 @@ export default class Sessions extends View {
       const e = job.entry;
       run("space.close", { id: e.id, confirmed: true });
       return cx.spawn(async (cx) => {
-        // The same safe removal as the settled cleanup: it keeps a worktree with work that is not on GitHub yet.
-        const kept = await cleanUpSettled({ key: `remove-${e.id}`, cwd: e.top, claude: null }, false).catch((err) => String(err?.message ?? err));
-        if (kept) notify({ title: `Kept the worktree of “${e.name}”`, body: `It has ${kept}. It is in ${e.top}.`, level: "warning", timeout: 8000 });
+        // Remove means remove: the worktree goes even with uncommitted changes, and so does the conversation, once the
+        // space is gone. The branch stays, with every commit.
+        const failed = await cleanUpSettled({ key: `remove-${e.id}`, cwd: e.top, claude: null }, true).catch((err) => String(err?.message ?? err));
+        if (failed) notify({ title: `Could not delete the worktree of “${e.name}”`, body: `${failed}. It is in ${e.top}.`, level: "error", timeout: 8000 });
+        if (job.claude) {
+          const dir = `${home()}/.claude/projects/${e.top.replace(/\/+$/, "").replace(/[^A-Za-z0-9]/g, "-")}`;
+          await exec("rm", ["-rf", `${dir}/${job.claude}.jsonl`, `${dir}/${job.claude}`]).catch(() => null);
+          await exec("rmdir", [dir]).catch(() => null);
+        }
         cx.notify();
       });
     }
@@ -1609,6 +1616,17 @@ export default class Sessions extends View {
     const fresh = config.round && Date.now() - config.round.at < 3 * 60 * 60000;
     if (fresh && (s.status === "working" || Date.now() - config.round.at < 15000) && !status) return { color: t.working, tip: `Auto-fix is fixing ${config.round.kinds.join(", ")}` };
     return { color: t.dim, tip: status?.reason ? `Auto-fix is on. Last round: ${status.reason}` : "Auto-fix is on: Claude gets failing CI, conflicts and review comments when this session is idle. When all of it is fixed, Herdr marks the draft ready for review." };
+  }
+
+  // Checks a worktree before Remove, so the confirm dialog says what goes with it.
+  async askRemove(e) {
+    const run2 = (args) => exec("git", ["-C", e.top, ...args]).then((r) => (r.code === 0 ? r.stdout.trim() : "")).catch(() => "");
+    const dirty = await run2(["status", "--porcelain"]);
+    const unpushed = await run2(["log", "--oneline", "HEAD", "--not", "--remotes"]);
+    const claude = map("sessions.claude")[e.id] ?? (await latestConversation(e.top).catch(() => null));
+    setShared("sessions.removeAsk", { entry: e, claude, at: Date.now() });
+    const lose = dirty ? " It has uncommitted changes. They are deleted too." : unpushed ? " Its commits that aren't on GitHub stay on the branch." : "";
+    confirmRemove("Remove session?", `Herdr closes “${e.name}” and deletes its worktree and conversation.${lose}`, "sessions.remove-confirmed", {});
   }
 
   sendToClaude(space, text) {
@@ -2793,13 +2811,12 @@ export default class Sessions extends View {
       .child(line())
       .child(item("rename", "Rename", () => run("space.rename", { id }), "mods/workspace-chrome/square-pen.svg"))
       .child(item("remove", "Remove", () => {
-        // A session in its own worktree also deletes that worktree, so removed sessions don't leave them behind.
-        // The confirm dialog runs sessions.remove-confirmed, which reads the session from sessions.removeAsk.
+        // A session in its own worktree also deletes that worktree and its conversation. The list checks the worktree
+        // first and asks, naming what would be lost; the dialog runs sessions.remove-confirmed.
         const e = p.menu.entry;
         const worktree = Boolean(e?.top && e?.root) && e.top.replace(/\/+$/, "") !== e.root.replace(/\/+$/, "");
         if (worktree) {
-          setShared("sessions.removeAsk", { entry: e, at: Date.now() });
-          confirmRemove("Remove session?", `Herdr closes “${e.name}” and deletes its worktree. If it has work that isn't on GitHub, Herdr keeps it and tells you.`, "sessions.remove-confirmed", {});
+          request({ kind: "remove-ask", entry: e });
           return;
         }
         confirmRemove("Remove session?", `Herdr closes “${spaces().find((sp) => sp.id === id)?.name ?? "this session"}” and its terminals. The branch and the Claude conversation stay.`, "space.close", { id, confirmed: true });
