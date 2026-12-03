@@ -59,8 +59,9 @@ const WATCHED = "reviews.watched";
 const watched = () => shared(WATCHED) ?? {};
 const watchEntry = (url) => { const e = watched()[url]; return e && !e.remove ? e : null; };
 // In progress: pull requests you only commented on. GitHub counts a comment as a review and drops the request, but
-// you are not done until you approve or request changes, so they stay with the waiting ones, tagged commented.
-const inProgress = () => Object.values(settledReviews()).filter((e) => e.reason === "commented" && !watchEntry(e.pr.url)).map((e) => ({ ...e.pr, inProgress: true }));
+// you are not done until you approve or request changes. They wait under Awaiting reply, and come back to the
+// waiting ones, tagged "new reply", when someone else comments or replies after you (replied, set on each refresh).
+const inProgress = () => Object.values(settledReviews()).filter((e) => e.reason === "commented" && !watchEntry(e.pr.url)).map((e) => ({ ...e.pr, inProgress: true, replied: Boolean(e.replied) }));
 const updateWatched = (url, change) => setShared(WATCHED, { ...watched(), [url]: { ...watched()[url], ...change } });
 const kickWatched = () => setShared("reviews.watchKick", Date.now());
 function setWatched(pr, on) {
@@ -217,7 +218,7 @@ function linkRefs(markdown, repo) {
 function nextWaiting(url) {
   const settled = settledReviews();
   const listed = items().filter((pr) => !settled[pr.url] && !isSnoozed(pr) && !pr.isDraft);
-  const waiting = [...listed, ...inProgress().filter((p) => !listed.some((pr) => pr.url === p.url))];
+  const waiting = [...listed, ...inProgress().filter((p) => p.replied && !listed.some((pr) => pr.url === p.url))];
   const ordered = waiting.map((pr, i) => ({ pr, i })).sort((a, b) => base(a.pr.repo).localeCompare(base(b.pr.repo), undefined, { sensitivity: "base" }) || a.i - b.i).map((e) => e.pr);
   const at = ordered.findIndex((pr) => pr.url === url);
   const rest = ordered.filter((pr) => pr.url !== url);
@@ -391,15 +392,22 @@ export default class Reviews extends View {
         // move on to Recently reviewed.
         const progress = Object.entries(settled).filter(([url, e]) => e.reason === "commented" && !open.has(url));
         if (progress.length) {
-          const query = `query { ${progress.map(([url], i) => `p${i}: resource(url: ${JSON.stringify(url)}) { ... on PullRequest { state viewerLatestReview { state } } }`).join(" ")} }`;
+          const fields = "state viewerLatestReview { state submittedAt } comments(last: 10) { nodes { author { login } createdAt } } reviewThreads(last: 50) { nodes { comments(last: 1) { nodes { author { login } createdAt } } } }";
+          const query = `query { viewer { login } ${progress.map(([url], i) => `p${i}: resource(url: ${JSON.stringify(url)}) { ... on PullRequest { ${fields} } }`).join(" ")} }`;
           const g = await exec("gh", ["api", "graphql", "-f", `query=${query}`]).catch(() => null);
           const nodes = g?.code === 0 ? JSON.parse(g.stdout).data ?? {} : {};
+          const self = nodes.viewer?.login ?? me;
           progress.forEach(([url, e], i) => {
             const node = nodes[`p${i}`];
             if (!node) return;
             const mine = node.viewerLatestReview?.state;
             const reason = node.state === "MERGED" ? "merged" : node.state === "CLOSED" ? "closed" : mine === "APPROVED" ? "approved" : mine === "CHANGES_REQUESTED" ? "changes requested" : null;
-            if (reason) settled[url] = { ...e, reason, at: fetchedAt };
+            if (reason) { settled[url] = { ...e, reason, at: fetchedAt }; return; }
+            // Something new from someone else after your last review: a pull request comment, or the last word in a thread.
+            const since = Date.parse(node.viewerLatestReview?.submittedAt ?? "") || e.at;
+            const others = [...(node.comments?.nodes ?? []), ...(node.reviewThreads?.nodes ?? []).map((th) => th.comments?.nodes?.[0]).filter(Boolean)];
+            const replied = others.some((c) => c.author?.login && c.author.login !== self && Date.parse(c.createdAt) > since);
+            if (replied !== Boolean(e.replied)) settled[url] = { ...e, replied };
           });
         }
         setShared("reviews.settled", settled);
@@ -499,7 +507,9 @@ export default class Reviews extends View {
     const live = items().filter((pr) => !settled[pr.url]);
     const open = live.filter((pr) => !isSnoozed(pr));
     // Drafts sit in their own folded group, so the main list and its count show only pull requests ready for review.
-    const waiting = [...open.filter((pr) => !pr.isDraft), ...inProgress().filter((p) => !open.some((pr) => pr.url === p.url))];
+    const progress = inProgress().filter((p) => !open.some((pr) => pr.url === p.url));
+    const waiting = [...open.filter((pr) => !pr.isDraft), ...progress.filter((p) => p.replied)];
+    const awaiting = progress.filter((p) => !p.replied);
     const drafts = open.filter((pr) => pr.isDraft);
     const sleeping = live.filter(isSnoozed).sort((a, b) => snoozedUntil(a) - snoozedUntil(b));
     const done = Object.values(settled).filter((e) => e.reason !== "commented" && !watchEntry(e.pr.url) && Date.now() - e.at < settledMs()).sort((a, b) => b.at - a.at);
@@ -516,7 +526,7 @@ export default class Reviews extends View {
         .child(svg(ICON(pr.isDraft ? "pr-draft" : "pr-open")).size(13).flex_none().text_color(pr.isDraft ? t.dim : t.done))
         .child(v_flex().flex_1().min_w(0)
           .child(div().truncate().text_size(13).text_color(t.foreground).child(pr.title))
-          .child(div().truncate().text_size(11).text_color(t.dim).child(isSnoozed(pr) ? `${base(pr.repo)}#${pr.number} · until ${when(snoozedUntil(pr))}` : `${grouped ? "" : base(pr.repo)}#${pr.number} · @${pr.author} · ${pr.inProgress ? "commented" : ago(pr.updatedAt)}`)));
+          .child(div().truncate().text_size(11).text_color(t.dim).child(isSnoozed(pr) ? `${base(pr.repo)}#${pr.number} · until ${when(snoozedUntil(pr))}` : `${grouped ? "" : base(pr.repo)}#${pr.number} · @${pr.author} · ${pr.inProgress ? (pr.replied ? "new reply" : "commented") : ago(pr.updatedAt)}`)));
     };
     const settledRow = (e) => h_flex().id(`review-settled-${e.pr.url}`).px(8).py(5).gap(8).items_center().rounded(6).cursor_pointer()
       .when(e.pr.url === selected, (el) => el.bg(t.selected)).when(e.pr.url !== selected, (el) => el.hover((st) => st.bg(t.hover)))
@@ -557,6 +567,7 @@ export default class Reviews extends View {
           .child(div().pl(18).text_size(11.5).text_color(t.dim).child(`Checked ${ago(new Date(data.at).toISOString())} ago · every ${Math.round(refreshMs() / 60000)} min`))))
         .children(this.repoGroups(waiting, row, t))
         .children(this.folded("watching", "mods/workspace-chrome/pin.svg", "Watching", following.map(watchRow), t, true))
+        .children(this.folded("awaiting", SICON("clock"), "Awaiting reply", awaiting.map((pr) => row(pr)), t))
         .children(this.folded("drafts", ICON("pr-draft"), "Drafts", drafts.map((pr) => row(pr)), t))
         .children(this.folded("snoozed", ICON("clock"), "Snoozed", sleeping.map((pr) => row(pr)), t))
         .children(this.folded("settled", SICON("check"), "Recently reviewed", done.map(settledRow), t, false, {
