@@ -10,14 +10,14 @@ Read ~/.config/herdr-app/AGENTS.md, then add this layout from its latest release
 
 ### Enhancements
 
-- Settled has a Remove all button.
+- Settled has a "Remove all" button.
 - Removing a session also deletes its worktree and conversation.
-- Reviews says All caught up when nothing waits for you.
+- Reviews says "All caught up" when nothing waits for you.
 - The pull request panel explains when there's no pull request, git repo or GitHub remote.
 
 ### Bug fixes
 
-- Run now retries auto-fix, and the panel stays open after you turn it on from the menu.
+- "Run now" retries auto-fix, and the panel stays open after you turn it on from the menu.
 - Reviews no longer lists pull requests you already reviewed.
 - Worktrees are removed with Worktrunk, so its hooks run.
 
