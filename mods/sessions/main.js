@@ -210,7 +210,7 @@ export function toolPane(kind, s, ps = panes()) {
 }
 const autoNotify = (n) => (conf().autoToasts ? notify(n) : null);
 // Herdr's confirm dialog has a fixed height, so it grows with its text: 180px holds 3 lines of about 52 characters.
-const confirmHeight = (detail) => 114 + 22 * Math.max(3, Math.ceil(String(detail ?? "").length / 52));
+const confirmHeight = (detail) => 114 + 22 * Math.max(3, String(detail ?? "").split("\n").reduce((n, line) => n + Math.max(1, Math.ceil(line.length / 52)), 0));
 const confirmRemove = (title, detail, name, args = {}) =>
   openOverlay({ mod: "confirm", kind: "dialog", width: 420, height: confirmHeight(detail), props: { title, detail, command: { name, args } } });
 const dayAt = (days, hour, minute = 0) => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), d.getDate() + days, hour, minute).getTime(); };
@@ -1635,7 +1635,8 @@ export default class Sessions extends View {
     const unpushed = await run2(["log", "--oneline", "HEAD", "--not", "--remotes"]);
     const claude = map("sessions.claude")[e.id] ?? (await latestConversation(e.top).catch(() => null));
     setShared("sessions.removeAsk", { entry: e, claude, at: Date.now() });
-    const lose = dirty ? " It has uncommitted changes. They are deleted too." : unpushed ? " Its commits that aren't on GitHub stay on the branch." : "";
+    // What would be lost goes on its own line, so it stands out.
+    const lose = dirty ? "\n\nIt has uncommitted changes. They are deleted too." : unpushed ? "\n\nIts commits that aren't on GitHub stay on the branch." : "";
     confirmRemove("Remove session?", `Herdr closes “${e.name}” and deletes its worktree and conversation.${lose}`, "sessions.remove-confirmed", {});
   }
 
@@ -1653,7 +1654,9 @@ export default class Sessions extends View {
       setShared("sessions.removing", { all: true, force: true });
       return confirmRemove(`Clean up ${n} settled ${n === 1 ? "session" : "sessions"}?`, `Herdr deletes ${n === 1 ? "its worktree and conversation" : "their worktrees and conversations"} now. The branches stay, unless merged.`, "sessions.forget-settled");
     }
-    openOverlay({ mod: "sessions", kind: "dialog", width: 480, height: 260, props: { cleanUp: { total: n, dirty: dirty.map((e) => ({ key: e.key, name: e.name })) } } });
+    // Sized to its text: about 60 characters a line at 480px, as in the confirm dialog.
+    const names = dirty.slice(0, 3).reduce((len, e) => len + e.name.length + 4, 0);
+    openOverlay({ mod: "sessions", kind: "dialog", width: 480, height: 150 + 20 * Math.max(2, Math.ceil((70 + names) / 60)), props: { cleanUp: { total: n, dirty: dirty.map((e) => ({ key: e.key, name: e.name })) } } });
   }
 
   renderCleanUp() {
