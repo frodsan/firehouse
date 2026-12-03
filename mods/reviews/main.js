@@ -721,9 +721,13 @@ export default class Reviews extends View {
     this.fileText ??= {};
     const apply = () => {
       const all = { ...(this.expand[key] ?? {}) };
-      const g = { down: 0, up: 0, ...(all[gap] ?? {}) };
-      if (how === "all") { g.down = 1e9; g.up = 1e9; } else g[how] += 20;
-      all[gap] = g;
+      // gap "*": every hidden range of the file, for Expand all in the file header.
+      const gaps = gap === "*" ? this.patchLines(file).filter((l) => l.startsWith(GAP)).map((l) => l.slice(GAP.length).split("|")[0]) : [gap];
+      for (const id of gaps) {
+        const g = { down: 0, up: 0, ...(all[id] ?? {}) };
+        if (how === "all") { g.down = 1e9; g.up = 1e9; } else g[how] += 20;
+        all[id] = g;
+      }
       this.expand[key] = all;
       cx.notify();
     };
@@ -1376,7 +1380,25 @@ export default class Reviews extends View {
         .child(h_flex().id(`file-${file.filename}`).px(12).py(6).gap(8).items_center().text_size(12).cursor_pointer().hover((st) => st.bg(t.hover))
           .on_click((_e, cx) => { if (this.toggled.has(file.filename)) this.toggled.delete(file.filename); else this.toggled.add(file.filename); cx.notify(); })
           .child(div().flex_none().text_color(t.dim).child(open ? "▾" : "▸"))
-          .child(div().flex_1().min_w(0).truncate().text_color(file.viewed ? t.dim : file.mine ? t.foreground : t.muted).child(file.filename))
+          .child(div().flex_shrink(1).min_w(0).truncate().text_color(file.viewed ? t.dim : file.mine ? t.foreground : t.muted).child(file.filename))
+          // Copies the path, as GitHub's button next to the file name does, without folding the file.
+          .child(div().id(`copy-path-${file.filename}`).flex_none().p(3).rounded(4).text_color(t.dim).cursor_pointer()
+            .hover((st) => st.bg(t.raised).text_color(t.foreground)).tooltip("Copy the path")
+            .on_click((_e, cx) => { cx.stop_propagation(); cx.write_to_clipboard(file.filename); notify({ title: "Copied the path", body: file.filename, level: "success", timeout: 2000 }); })
+            .child(svg(ICON("copy")).size(12)))
+          .child(div().flex_1())
+          // Expand all: every hidden line of the file, or back to the changes only.
+          .when(Boolean(file.patch) && !["added", "removed"].includes(file.status) && this.patchLines(file).some((l) => l.startsWith(GAP)), (el) => {
+            const open = Object.keys(this.expand?.[this.expandKey(file)] ?? {}).length > 0;
+            return el.child(div().id(`expand-all-${file.filename}`).flex_none().p(3).rounded(4).text_color(open ? t.accent : t.dim).cursor_pointer()
+              .hover((st) => st.bg(t.raised).text_color(t.foreground)).tooltip(open ? "Show only the changes" : "Expand all lines")
+              .on_click((_e, cx) => {
+                cx.stop_propagation();
+                if (open) { this.expand[this.expandKey(file)] = {}; cx.notify(); }
+                else this.expandGap(file, "*", "all", cx);
+              })
+              .child(svg(ICON("unfold")).size(12)));
+          })
           .when((file.threads ?? []).some((th) => !th.resolved), (el) => el.child(div().flex_none().px(6).rounded(8).bg(t.raised).text_size(11).text_color(t.accent).tooltip("Open comment threads").child(`💬 ${file.threads.filter((th) => !th.resolved).length}`)))
           .when((file.threads ?? []).length > 0 && (file.threads ?? []).every((th) => th.resolved), (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).tooltip("All threads resolved").child(`💬 ${file.threads.length} ✓`)))
           .when(filter !== "mine" && details.hasRules && file.mine, (el) => el.child(div().flex_none().px(5).rounded(4).bg(t.raised).text_size(10.5).text_color(t.accent).child("yours")))

@@ -14,6 +14,7 @@ Read ~/.config/herdr-app/AGENTS.md, then add this layout from its latest release
 - Removing a session also deletes its worktree and conversation.
 - Reviews says "All caught up" when nothing waits for you.
 - The pull request panel explains when there's no pull request, git repo or GitHub remote.
+- In a review, each file has a button to copy its path, and one to expand all its lines.
 
 ### Bug fixes
 
