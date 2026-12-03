@@ -18,7 +18,7 @@ Read ~/.config/herdr-app/AGENTS.md, then add this layout from its latest release
 ### Bug fixes
 
 - Worktrees are deleted with Worktrunk, so its remove hooks run, processes left in the worktree stop, and a merged branch is deleted with it.
-- Removing a session in its own worktree now deletes its worktree and Claude conversation too, even with uncommitted changes. The dialog says first what is lost. The branch stays.
+- Removing a session in its own worktree now deletes its worktree and Claude conversation too, even with uncommitted changes. The dialog says first what is lost. The branch stays, unless it is merged.
 - A pull request you already reviewed no longer stays in Reviews while GitHub's search lags behind. It moves to Recently reviewed.
 
 ## 0.6.0 · 2026-12-02
