@@ -1231,7 +1231,68 @@ export default class Reviews extends View {
     setShared("reviews.refresh", Date.now());
   }
 
-  input(t, state, rows, key) {
+  // Markdown formatting like GitHub's comment toolbar. It works on the selection, or at the cursor, and
+  // leaves the new text selected, or the cursor where you type next.
+  format(state, kind, suggestion) {
+    const v = state.value();
+    const r = state.selected_range?.() ?? { start: v.length, end: v.length };
+    const start = Math.min(r.start, r.end), end = Math.max(r.start, r.end);
+    const picked = v.slice(start, end);
+    const put = (from, to, text, selStart, selEnd) => {
+      state.set_selected_range({ start: from, end: to });
+      state.replace(text);
+      state.set_selected_range({ start: from + selStart, end: from + selEnd });
+    };
+    const wrap = (before, after) => put(start, end, `${before}${picked}${after}`, before.length, before.length + picked.length);
+    // Line formats change every line the selection touches.
+    const lineStart = v.lastIndexOf("\n", start - 1) + 1;
+    const nl = v.indexOf("\n", end > start && v[end - 1] === "\n" ? end - 1 : end);
+    const lineEnd = nl === -1 ? v.length : nl;
+    const prefix = (mark) => {
+      const lines = v.slice(lineStart, lineEnd).split("\n");
+      const text = lines.map((line, i) => `${mark(i)}${line}`).join("\n");
+      put(lineStart, lineEnd, text, text.length, text.length);
+    };
+    if (kind === "bold") wrap("**", "**");
+    else if (kind === "italic") wrap("_", "_");
+    else if (kind === "code") picked.includes("\n") ? wrap("```\n", "\n```") : wrap("`", "`");
+    else if (kind === "link") {
+      const text = `[${picked}](url)`;
+      put(start, end, text, picked ? text.length - 4 : 1, picked ? text.length - 1 : 1);
+    }
+    else if (kind === "heading") prefix(() => "### ");
+    else if (kind === "quote") prefix(() => "> ");
+    else if (kind === "list") prefix(() => "- ");
+    else if (kind === "numbered") prefix((i) => `${i + 1}. `);
+    else if (kind === "task") prefix(() => "- [ ] ");
+    else if (kind === "mention" || kind === "reference") {
+      // After a word, a space comes first, so the @ or # starts a new word.
+      const text = `${start > 0 && /\S/.test(v[start - 1]) ? " " : ""}${kind === "mention" ? "@" : "#"}${picked}`;
+      put(start, end, text, text.length, text.length);
+    }
+    else if (kind === "suggest") {
+      const before = v.slice(0, start).replace(/\s+$/, "");
+      const block = `${before ? "\n\n" : ""}\`\`\`suggestion\n${suggestion ?? ""}\n\`\`\`\n`;
+      put(before.length, end, block, block.length, block.length);
+    }
+    state.focus?.();
+  }
+
+  toolbar(t, state, key, suggestion) {
+    const tools = [
+      ...(suggestion !== null ? [["suggest", "Suggest a change to this line"], null] : []),
+      ["heading", "Heading"], ["bold", "Bold"], ["italic", "Italic"], ["quote", "Quote"], ["code", "Code"], ["link", "Link"], null,
+      ["list", "Unordered list"], ["numbered", "Numbered list"], ["task", "Task list"], null,
+      ["mention", "Mention"], ["reference", "Reference"],
+    ];
+    return h_flex().gap(1).items_center().children(tools.map((tool, i) => !tool
+      ? div().w(1).h(14).mx(4).bg(t.border)
+      : div().id(`${key}-fmt-${tool[0]}`).p(4).rounded(5).cursor_pointer().text_color(t.dim).hover((st) => st.bg(t.hover).text_color(t.foreground))
+        .tooltip(tool[1]).on_click((_e, cx) => { this.format(state, tool[0], suggestion); cx.notify(); })
+        .child(svg(ICON(`fmt-${tool[0]}`)).size(14))));
+  }
+
+  input(t, state, rows, key, suggestion = null) {
     this.previews ??= new Set();
     const preview = this.previews.has(key);
     const toggle = (id, label, on) => div().id(`${key}-${id}`).px(8).py(3).rounded(6).text_size(12).cursor_pointer()
@@ -1244,7 +1305,8 @@ export default class Reviews extends View {
     const lines = state.value().split("\n").reduce((n, line) => n + Math.max(1, Math.ceil(line.length / 90)), 0);
     const height = Math.min(18, Math.max(rows, lines)) * 20 + 16;
     return v_flex().gap(6)
-      .child(h_flex().gap(4).child(toggle("write", "Write", !preview)).child(toggle("preview", "Preview", preview)))
+      .child(h_flex().gap(4).items_center().child(toggle("write", "Write", !preview)).child(toggle("preview", "Preview", preview))
+        .child(div().flex_1()).when(!preview, (el) => el.child(this.toolbar(t, state, key, suggestion))))
       .child(div().w_full().when(!preview, (el) => el.h(height)).min_h(rows * 20 + 16).rounded(8).border_1().border_color(t.input).bg(t.background).p(8)
         .when(!preview, (el) => el.child(Textarea.new(state).size_full().text_size(12.5).text_color(t.foreground)))
         .when(preview, (el) => el.text_size(12.5).text_color(text ? t.foreground : t.dim)
@@ -1296,20 +1358,9 @@ export default class Reviews extends View {
     const draft = this.draft;
     const busy = this.posting === "draft";
     return v_flex().mx(14).my(6).gap(8).p(10).rounded(8).border_1().border_color(t.border).bg(t.raised)
-      .child(this.input(t, draft.state, 3, "draft"))
+      // Suggest, like GitHub's: GitHub takes suggestions only on the new code, the right side.
+      .child(this.input(t, draft.state, 3, "draft", draft.kind === "line" && draft.side === "RIGHT" ? draft.text ?? "" : null))
       .child(h_flex().gap(8).items_center()
-        // Suggest, like GitHub's suggestion button: the line goes into the box as a suggestion block to edit.
-        // GitHub takes suggestions only on the new code, the right side.
-        .when(draft.kind === "line" && draft.side === "RIGHT", (el) => el.child(div().id("draft-suggest").px(10).py(5).rounded(7).text_size(12.5).text_color(t.muted).border_1().border_color(t.border).cursor_pointer().hover((st) => st.bg(t.hover))
-          .tooltip("Suggest a change to this line")
-          .on_click((_e, cx) => {
-            const current = draft.state.value().replace(/\s+$/, "");
-            draft.state.set_value(`${current ? `${current}\n\n` : ""}\`\`\`suggestion\n${draft.text ?? ""}\n\`\`\`\n`);
-            this.previews?.delete("draft");
-            draft.state.focus?.();
-            cx.notify();
-          })
-          .child("Suggest")))
         .child(div().flex_1().text_size(11.5).text_color(t.blocked).child(this.postError?.where === "draft" ? this.postError.text : ""))
         .child(div().id("draft-cancel").px(12).py(5).rounded(7).text_size(12.5).text_color(t.muted).border_1().border_color(t.border).cursor_pointer().hover((st) => st.bg(t.hover))
           .on_click((_e, cx) => { this.draft = null; cx.notify(); }).child("Cancel"))
