@@ -17,7 +17,8 @@ Read ~/.config/herdr-app/AGENTS.md, then add this layout from its latest release
 
 ### Bug fixes
 
-- "Run now" retries auto-fix, and the panel stays open after you turn it on from the menu.
+- "Run now" in the pull request panel retries auto-fix.
+- The pull request panel stays open after you turn on auto-fix from the right-click menu.
 - Reviews no longer lists pull requests you already reviewed.
 - Worktrees are removed with Worktrunk, so its hooks run.
 
