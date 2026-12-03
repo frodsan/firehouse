@@ -8,7 +8,7 @@ Read ~/.config/herdr-app/AGENTS.md, then add this layout from its latest release
 
 ## Unreleased
 
-### New features
+### Features
 
 - Settled has a "Remove all" button.
 - In a review, each file has a button to copy its path, and one to expand all its lines.
