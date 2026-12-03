@@ -447,8 +447,14 @@ async function cleanUpSettled(entry, force = false) {
       if (dir !== common) {
         if (!force && (await exec("git", ["-C", cwd, "status", "--porcelain"])).stdout.trim()) return "uncommitted changes";
         if (!force && (await exec("git", ["-C", cwd, "log", "--oneline", "-n", "1", "HEAD", "--not", "--remotes"])).stdout.trim()) return "commits that are not on GitHub";
-        const removed = await exec("git", ["-C", common.replace(/\/\.git\/?$/, ""), "worktree", "remove", ...(force ? ["--force", "--force"] : []), cwd]);
-        if (removed.code !== 0) return (removed.stderr || removed.stdout).trim().split("\n")[0] || "git worktree remove failed";
+        // Worktrunk removes it, as it created it: its pre-remove and post-remove hooks run, --reap stops dev servers and
+        // watchers left in the worktree, and a merged branch is deleted while an unmerged one stays. Without wt, git does it.
+        const repo = common.replace(/\/\.git\/?$/, "");
+        const viaWt = await shellRun('command wt "$@"', ["-C", repo, "remove", cwd, "--foreground", "--reap", "-y", ...(force ? ["--force"] : [])]).catch(() => null);
+        if (viaWt?.code !== 0) {
+          const removed = await exec("git", ["-C", repo, "worktree", "remove", ...(force ? ["--force", "--force"] : []), cwd]);
+          if (removed.code !== 0) return (removed.stderr || removed.stdout || viaWt?.stderr || "").trim().split("\n")[0] || "git worktree remove failed";
+        }
       }
     }
   }
