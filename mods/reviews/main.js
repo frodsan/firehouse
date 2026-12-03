@@ -1040,16 +1040,21 @@ export default class Reviews extends View {
     const userRow = (u, nested, last) => {
       const m = u.waiting ? null : mark[u.state];
       const again = !u.waiting && !u.bot && u.login !== this.login && u.login !== pr.author;
-      return h_flex().id(`reviewer-${u.login}`).h(30).pr(14).pl(nested ? 0 : 14).gap(10).items_center().text_size(12.5)
+      const key = `reviewer-${u.login}`;
+      return h_flex().id(key).h(30).pr(14).pl(nested ? 0 : 14).gap(10).items_center().text_size(12.5).hover((st) => st.bg(t.hover))
+        .on_hover((hovered, cx) => { const next = hovered ? key : this.reviewerHover === key ? null : this.reviewerHover; if (next !== this.reviewerHover) { this.reviewerHover = next; cx.notify(); } })
         .when(nested, (el) => el.child(div().w(24).h_full().flex_none().relative()
           .child(div().absolute().left(21).top(0).w(1).h(last ? "50%" : "100%").bg(t.border))
           .child(div().absolute().left(21).top("50%").w(9).h(1).bg(t.border))))
         .child(u.waiting ? dot(u.login) : m ? icon(`state-${u.login}`, m[0], m[1], m[2]) : div().size(16).flex_none())
-        .child(div().flex_1().min_w(0).truncate().font_semibold().text_color(t.foreground).child(u.login))
+        .child(div().flex_shrink(1).min_w(0).truncate().font_semibold().text_color(t.foreground).child(u.login))
         .when(u.owner && u.waiting, (el) => el.child(div().flex_none().px(6).rounded(8).bg(t.raised).text_size(11).text_color(t.muted).child("owner")))
-        .when(again, (el) => el.child(div().id(`again-${u.login}`).p(2).rounded(5).flex_none().cursor_pointer().text_color(t.dim).hover((st) => st.bg(t.hover).text_color(t.foreground))
-          .tooltip("Request a review again").on_click((_e, cx) => this.requestAgain(pr, u.login, cx))
-          .child(svg(ICON("refresh")).size(14))));
+        // Request again sits next to the name and shows while the pointer is on the row.
+        .when(again && this.reviewerHover === key, (el) => el.child(h_flex().id(`again-${u.login}`).gap(4).px(6).py(1).rounded(5).flex_none().items_center().cursor_pointer()
+          .text_size(11.5).text_color(t.dim).hover((st) => st.bg(t.raised).text_color(t.foreground))
+          .tooltip("Ask for a new review").on_click((_e, cx) => this.requestAgain(pr, u.login, cx))
+          .child(svg(ICON("refresh")).size(12)).child("Request again")))
+        .child(div().flex_1());
     };
     const rows = [];
     for (const tm of teams.values()) {
