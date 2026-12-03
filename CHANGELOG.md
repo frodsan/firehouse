@@ -16,7 +16,7 @@ Read ~/.config/herdr-app/AGENTS.md, then add this layout from its latest release
 
 ### Enhancements
 
-- Comment boxes in Reviews start bigger and grow as you type.
+- Comment boxes in Reviews grow as you type.
 
 ## 0.7.0 · 2026-12-03
 

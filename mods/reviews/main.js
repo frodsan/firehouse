@@ -238,9 +238,9 @@ export default class Reviews extends View {
       this.rules = {};
       this.me = {};
       this.toggled = new Set();
-      this.newComment = TextareaState.new({ placeholder: "Leave a comment", rows: 5 });
+      this.newComment = TextareaState.new({ placeholder: "Leave a comment", rows: 3 });
       this.newComment.on("change", (_e, cx) => cx.notify());
-      this.reviewBody = TextareaState.new({ placeholder: "Leave a comment", rows: 6 });
+      this.reviewBody = TextareaState.new({ placeholder: "Leave a comment", rows: 4 });
       this.reviewBody.on("change", (_e, cx) => cx.notify());
       this.fileFilter = null;
       this.tab = ["files", "checks"].includes(localStorage.getItem("tab")) ? localStorage.getItem("tab") : "description";
@@ -1066,9 +1066,9 @@ export default class Reviews extends View {
       .child(label);
     const text = state.value().trim();
     // The box grows with its text, a line for each new or wrapped line of about 90 characters, up to 18 lines;
-    // past that it scrolls. It starts at `rows` lines.
+    // past that it scrolls. It starts at `rows` lines, with no spare line below the text.
     const lines = state.value().split("\n").reduce((n, line) => n + Math.max(1, Math.ceil(line.length / 90)), 0);
-    const height = Math.min(18, Math.max(rows, lines + 1)) * 20 + 16;
+    const height = Math.min(18, Math.max(rows, lines)) * 20 + 16;
     return v_flex().gap(6)
       .child(h_flex().gap(4).child(toggle("write", "Write", !preview)).child(toggle("preview", "Preview", preview)))
       .child(div().w_full().when(!preview, (el) => el.h(height)).min_h(rows * 20 + 16).rounded(8).border_1().border_color(t.input).bg(t.background).p(8)
@@ -1088,7 +1088,7 @@ export default class Reviews extends View {
     const pr = this.pr;
     const busy = this.posting === "comment";
     return v_flex().gap(8)
-      .child(this.input(t, this.newComment, 5, "comment"))
+      .child(this.input(t, this.newComment, 3, "comment"))
       .child(h_flex().gap(10).items_center()
         .child(div().flex_1().text_size(11.5).text_color(t.blocked).child(this.postError?.where === "comment" ? this.postError.text : ""))
         .child(this.sendButton(t, "comment-send", "Comment", busy, (_e, cx) => {
@@ -1108,7 +1108,7 @@ export default class Reviews extends View {
   }
 
   startDraft(target, cx) {
-    const state = TextareaState.new({ placeholder: target.kind === "reply" ? "Reply" : "Comment on this line", rows: 5 });
+    const state = TextareaState.new({ placeholder: target.kind === "reply" ? "Reply" : "Comment on this line", rows: 3 });
     state.on("change", (_e, cx) => cx.notify());
     this.draft = { ...target, state };
     this.previews?.delete("draft");
@@ -1122,7 +1122,7 @@ export default class Reviews extends View {
     const draft = this.draft;
     const busy = this.posting === "draft";
     return v_flex().mx(14).my(6).gap(8).p(10).rounded(8).border_1().border_color(t.border).bg(t.raised)
-      .child(this.input(t, draft.state, 5, "draft"))
+      .child(this.input(t, draft.state, 3, "draft"))
       .child(h_flex().gap(8).items_center()
         .child(div().flex_1().text_size(11.5).text_color(t.blocked).child(this.postError?.where === "draft" ? this.postError.text : ""))
         .child(div().id("draft-cancel").px(12).py(5).rounded(7).text_size(12.5).text_color(t.muted).border_1().border_color(t.border).cursor_pointer().hover((st) => st.bg(t.hover))
@@ -1240,7 +1240,7 @@ export default class Reviews extends View {
     return v_flex().gap(14).p(16).rounded(10).border_1().border_color(t.border).bg(t.surface)
       .child(h_flex().items_center().child(div().flex_1().text_size(14).font_semibold().child("Finish your review"))
         .when(pending > 0, (el) => el.child(div().text_size(12).text_color(t.dim).child(`${pending} pending comment${pending === 1 ? "" : "s"}`))))
-      .child(this.input(t, this.reviewBody, 6, "review"))
+      .child(this.input(t, this.reviewBody, 4, "review"))
       .child(v_flex().gap(4).children(kinds.map(option)))
       .child(h_flex().gap(8).items_center()
         .child(div().flex_1().text_size(11.5).text_color(t.blocked).child(this.postError?.where === "review" ? this.postError.text : ""))
