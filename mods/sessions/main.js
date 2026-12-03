@@ -870,7 +870,12 @@ export default class Sessions extends View {
     });
     if (!shared("sessions.welcomed")) cx.timer.after(1500, () => { setShared("sessions.welcomed", true); openWelcome(); });
     // After an update, show what changed since the version this person last saw. A new install sees the welcome instead.
-    cx.spawn(async () => syncInstalledVersion((since) => cx.timer.after(1500, () => openWhatsNew(since))));
+    // On a clone install, where the layout links into a git repo, the person wrote the changes, so What's new
+    // stays closed and the version is only saved. The link in Firehouse settings still shows it.
+    cx.spawn(async () => {
+      const clone = (await configFolder()) !== appHome();
+      await syncInstalledVersion(clone ? () => {} : (since) => cx.timer.after(1500, () => openWhatsNew(since)));
+    });
     const updateDue = () => Date.now() - (shared("firehouse.latest")?.at ?? 0) > UPDATE_CHECK_MS;
     cx.timer.after(10000, () => { if (updateDue()) checkUpdate(); });
     cx.timer.every(3600000, () => { syncInstalledVersion(); if (updateDue()) checkUpdate(); });
