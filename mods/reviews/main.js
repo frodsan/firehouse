@@ -424,7 +424,7 @@ export default class Reviews extends View {
         () => setMerge(pr.url, !merging(watchEntry(pr.url))))))
       .child(div().my(4).h(1).bg(t.border))
       .child(item("github", "Open on GitHub", ICON("external-link"), () => exec("open", [pr.url])))
-      .child(item("github-copy", "Copy link", ICON("link"), (cx) => { cx.write_to_clipboard(pr.url); notify({ title: "Copied the link", body: pr.url, level: "success", timeout: 2000 }); }));
+      .child(item("github-copy", "Copy GitHub URL", ICON("link"), (cx) => { cx.write_to_clipboard(pr.url); notify({ title: "Copied the GitHub URL", body: pr.url, level: "success", timeout: 2000 }); }));
   }
 
   repoGroups(waiting, row, t) {

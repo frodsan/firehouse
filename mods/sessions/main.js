@@ -2836,7 +2836,7 @@ export default class Sessions extends View {
       .when(starred, (el) => el.child(item("pin", pinned(id) ? "Unpin" : "Pin", () => setPinned(id, !pinned(id)), `mods/workspace-chrome/${pinned(id) ? "pin-off" : "pin"}.svg`)))
       .when(Boolean(url) || Boolean(this.repoUrl) || Boolean(updateFrom), (el) => el.child(line()))
       .when(Boolean(url || this.repoUrl), (el) => el.child(item("github", "Open on GitHub", () => exec("open", [url || this.repoUrl]), ICON("external-link")))
-        .child(item("github-copy", "Copy link", (cx) => { cx.write_to_clipboard(url || this.repoUrl); notify({ title: "Copied the link", body: url || this.repoUrl, level: "success", timeout: 2000 }); }, "mods/reviews/assets/link.svg")))
+        .child(item("github-copy", "Copy GitHub URL", (cx) => { cx.write_to_clipboard(url || this.repoUrl); notify({ title: "Copied the GitHub URL", body: url || this.repoUrl, level: "success", timeout: 2000 }); }, "mods/reviews/assets/link.svg")))
       .when(Boolean(updateFrom), (el) => el.child(item("update-base", "Update branch", () => {
         const space = spaces().find((s) => s.id === id);
         if (space) this.sendToClaude(space, updateBranchCommand(updateFrom));
