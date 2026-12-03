@@ -10,7 +10,7 @@ const DAY_MS = 24 * 60 * 60000;
 const GAP = "\u0001gap:";
 const refreshMs = () => (conf().reviewsRefreshMinutes ?? 5) * 60000;
 // Same rule as the sessions mod: merge when ready queues pull requests only within the Firehouse merge hours.
-const inMergeHours = () => { const h = new Date().getHours(); return h >= (conf().mergeFromHour ?? 8) && h < (conf().mergeToHour ?? 17); };
+const inMergeHours = () => { const now = new Date(); const h = now.getHours(); if ((conf().mergeWeekdays ?? true) && (now.getDay() === 0 || now.getDay() === 6)) return false; return h >= (conf().mergeFromHour ?? 8) && h < (conf().mergeToHour ?? 17); };
 
 const REVIEWS_QUERY = `query {
   viewer { login }
@@ -117,6 +117,7 @@ function watchStatus(entry) {
   if (s.checks === "PENDING" || s.checks === "EXPECTED") return "CI running";
   if (s.isDraft) return "Draft";
   if (entry.merge === "queue" && !inMergeHours()) return `Ready, queues at ${conf().mergeFromHour ?? 8}:00`;
+  if (entry.merge === "direct" && !inMergeHours()) return `Ready, merges at ${conf().mergeFromHour ?? 8}:00`;
   return "Ready to merge";
 }
 
@@ -318,14 +319,18 @@ export default class Reviews extends View {
               change.merge = "queue";
               change.job = s.isInMergeQueue ? "queued" : "waiting";
             } else {
+              // No merge queue: Firehouse merges it itself, in your merge hours, instead of GitHub auto-merge at any hour.
               const m = await gh(["repo", "view", s.repo, "--json", "viewerDefaultMergeMethod", "--jq", ".viewerDefaultMergeMethod"]);
-              const method = (m.stdout ?? "").trim();
-              const r = await gh(["pr", "merge", url, "--auto", method === "SQUASH" ? "--squash" : method === "REBASE" ? "--rebase" : "--merge"]);
-              if (r.code === 0) { change.merge = "auto"; change.state = { ...s, autoMerge: true }; }
-              else { fail(`Could not turn on auto-merge: ${name}`, r); change.merge = null; }
+              change.merge = "direct";
+              change.method = (m.stdout ?? "").trim();
             }
           } else if (entry.merge === "auto" && !s.autoMerge) {
             change.merge = null;
+          }
+          if ((change.merge ?? entry.merge) === "direct" && inMergeHours() && !s.isDraft && s.mergeable === "MERGEABLE" && s.reviewDecision === "APPROVED" && ["CLEAN", "UNSTABLE", "HAS_HOOKS"].includes(s.mergeStateStatus)) {
+            const method = change.method ?? entry.method;
+            const r = await gh(["pr", "merge", url, method === "SQUASH" ? "--squash" : method === "REBASE" ? "--rebase" : "--merge"]);
+            if (r.code !== 0) fail(`Could not merge ${name}`, r);
           }
           if ((change.merge ?? entry.merge) === "queue") {
             const job = change.job ?? entry.job;

@@ -10,6 +10,7 @@ Read ~/.config/herdr-app/AGENTS.md, then add this layout from its latest release
 
 ### Enhancements
 
+- Merge when ready merges only in your merge hours, also in repos without a merge queue, and only on weekdays. You can change both in Firehouse settings.
 - Check out in Reviews finds the repo's folder by its GitHub remote, so a clone in a folder with another name works too.
 
 ## 0.8.0 · 2026-12-03

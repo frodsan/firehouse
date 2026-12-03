@@ -2,7 +2,7 @@ import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { theme, shared, setShared, props, closeOverlay, exec, readTextFile, appHome, run } from "herdr";
 
-const DEFAULTS = { settledDays: 7, archivedDays: 7, branchPrefix: "", autoSettle: true, focusMute: false, focusWorking: true, tomorrowHour: 9, mergeFromHour: 8, mergeToHour: 17, autoToasts: false, reviewsRefreshMinutes: 5, reviewsKeepDays: 1, reviewsDiffLayout: "split", quickModel: "haiku", quickEffort: "low", composerAgentOpen: false };
+const DEFAULTS = { settledDays: 7, archivedDays: 7, branchPrefix: "", autoSettle: true, focusMute: false, focusWorking: true, tomorrowHour: 9, mergeFromHour: 8, mergeToHour: 17, mergeWeekdays: true, autoToasts: false, reviewsRefreshMinutes: 5, reviewsKeepDays: 1, reviewsDiffLayout: "split", quickModel: "haiku", quickEffort: "low", composerAgentOpen: false };
 const conf = () => ({ ...DEFAULTS, ...(shared("firehouse.settings") ?? {}) });
 const setConf = (change) => setShared("firehouse.settings", { ...(shared("firehouse.settings") ?? {}), ...change });
 // A newer Firehouse release, from the keys the sessions mod saves.
@@ -198,7 +198,8 @@ export default class Settings extends View {
           row("Keep settled sessions for", "After that, Herdr deletes a settled session's worktree, with any uncommitted changes, and its Claude conversation. The branch always stays, with its commits.", this.spanControl("settledDays", days, choice, t))))
         .child(group("Merge when ready",
           row("Start queuing at", "Herdr adds approved, green pull requests to the merge queue only during these hours, in your local time. Outside them, they wait.", chips("mergeFromHour", [6, 7, 8, 9, 10].map((h) => [h, `${h}:00`]))),
-          row("Stop queuing at", "Pull requests already in the queue still merge after this time. Repos without a merge queue use GitHub auto-merge, which merges at any time.", chips("mergeToHour", [15, 16, 17, 18, 19, 20].map((h) => [h, `${h}:00`])))))
+          row("Weekdays only", "Queue and merge only Monday to Friday.", onOff("mergeWeekdays")),
+          row("Stop queuing at", "Pull requests already in the queue still merge after this time. In repos without a merge queue, Firehouse merges them itself, also only in these hours.", chips("mergeToHour", [15, 16, 17, 18, 19, 20].map((h) => [h, `${h}:00`])))))
         .child(group("Sessions",
           row("Working group", "Folds the sessions where Claude is working into their own group, in the full list and in focus mode.", onOff("focusWorking"))))
         .child(group("Focus mode",

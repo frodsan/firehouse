@@ -559,9 +559,11 @@ async function setAutoMerge(entry, on) {
       setShared("pr.mergeWhenReady", waiting);
       return;
     }
+    // No merge queue: Firehouse merges it itself, in your merge hours, instead of GitHub auto-merge at any hour.
     const method = ((await gh(["repo", "view", "--json", "viewerDefaultMergeMethod", "--jq", ".viewerDefaultMergeMethod"])).stdout ?? "").trim();
-    const r = await gh(["pr", "merge", url, "--auto", method === "SQUASH" ? "--squash" : method === "REBASE" ? "--rebase" : "--merge"]);
-    if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim());
+    waiting[entry.id] = { url, cwd: entry.cwd, machine: entry.machine ?? null, state: "waiting", direct: true, method, at: Date.now() };
+    setShared("pr.mergeWhenReady", waiting);
+    return;
   }
   const prs = { ...map("sessions.prs") };
   for (const [key, value] of Object.entries(prs)) if (value?.pr?.url === url) prs[key] = { ...value, pr: { ...value.pr, autoMergeRequest: on ? { enabledAt: new Date().toISOString() } : null } };
@@ -1402,6 +1404,15 @@ export default class Sessions extends View {
         try {
           const pr = await queueState(job.url, job.cwd, job.machine);
           if (pr.state !== "OPEN") { update(null); clearQueueSnooze(id); continue; }
+          if (job.direct) {
+            if (space?.status === "working" || space?.status === "blocked" || pr.stacked || autoFixBusy(id)) continue;
+            if (pr.isDraft || pr.mergeable !== "MERGEABLE" || pr.reviewDecision !== "APPROVED" || !["CLEAN", "UNSTABLE", "HAS_HOOKS"].includes(pr.mergeStateStatus)) continue;
+            if (!inMergeHours()) continue;
+            const r = await exec("gh", ["pr", "merge", job.url, job.method === "SQUASH" ? "--squash" : job.method === "REBASE" ? "--rebase" : "--merge"], { cwd: job.cwd, on: job.machine ?? undefined });
+            if (r.code === 0) { update(null); autoNotify({ title: `Merged: ${space?.name ?? job.url}`, level: "success", timeout: 5000 }); }
+            else autoNotify({ title: `Could not merge ${space?.name ?? job.url}`, body: (r.stderr || r.stdout || "").trim().slice(0, 300), level: "error" });
+            continue;
+          }
           if (pr.isInMergeQueue) {
             if (autoFixBusy(id) || space?.status === "blocked") {
               const out = await exec("gh", ["api", "graphql", "-f", "query=mutation($id: ID!) { dequeuePullRequest(input: { id: $id }) { mergeQueueEntry { id } } }", "-f", `id=${pr.id}`], { cwd: job.cwd, on: job.machine ?? undefined }).catch(() => null);
@@ -2310,7 +2321,7 @@ export default class Sessions extends View {
     const waiting = mergeWaiting(s.id);
     const merge = pr?.state === "OPEN" && (Boolean(pr.autoMergeRequest) || Boolean(waiting));
     if (!fix && !merge) return null;
-    const mergeLook = waiting?.state === "queued" ? [t.done, "In the merge queue"] : waiting?.state === "dropped" ? [t.blocked, "It left the merge queue. Turn Merge when ready off and on to queue it again"] : [t.dim, waiting && autoFixBusy(s.id) ? "Merge when ready: waiting for auto-fix to finish" : waiting ? `Merge when ready: Herdr adds it to the merge queue once it is approved, green and auto-fix is done, from ${mergeHoursLabel()}` : "Auto-merge is on: GitHub merges this PR when it is ready"];
+    const mergeLook = waiting?.state === "queued" ? [t.done, "In the merge queue"] : waiting?.state === "dropped" ? [t.blocked, "It left the merge queue. Turn Merge when ready off and on to queue it again"] : [t.dim, waiting && autoFixBusy(s.id) ? "Merge when ready: waiting for auto-fix to finish" : waiting?.direct ? `Merge when ready: Herdr merges it once it is approved, green and auto-fix is done, from ${mergeHoursLabel()}` : waiting ? `Merge when ready: Herdr adds it to the merge queue once it is approved, green and auto-fix is done, from ${mergeHoursLabel()}` : "Auto-merge is on: GitHub merges this PR when it is ready"];
     return h_flex().flex_none().gap(4).items_center()
       .when(Boolean(fix), (el) => el.child(div().id(`autofix-${s.id}`).flex_none().text_color(fix.color).tooltip(fix.tip).child(svg(ICON("wrench")).size(11))))
       .when(merge, (el) => el.child(div().id(`automerge-${s.id}`).flex_none().text_color(mergeLook[0]).tooltip(mergeLook[1]).child(svg(ICON("git-merge-queue")).size(11))));
