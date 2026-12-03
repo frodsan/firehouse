@@ -287,13 +287,16 @@ export default class Chats extends View {
     } });
   }
 
+  // chats.removing holds one chat id, or a list from Remove all in Archived.
   async removePending() {
-    const id = shared("chats.removing");
-    if (!id) return;
+    const pending = shared("chats.removing");
+    if (!pending) return;
     setShared("chats.removing", null);
-    const spaceId = map("chats.space")[id];
-    if (spaces().some((sp) => sp.id === spaceId)) run("space.close", { id: spaceId, confirmed: true });
-    await trashChat(id);
+    for (const id of Array.isArray(pending) ? pending : [pending]) {
+      const spaceId = map("chats.space")[id];
+      if (spaces().some((sp) => sp.id === spaceId)) run("space.close", { id: spaceId, confirmed: true });
+      await trashChat(id);
+    }
     setShared("chats.changed", Date.now());
   }
 
@@ -376,7 +379,17 @@ export default class Chats extends View {
       .tooltip(`Archived chats move to the Trash after ${keepLabel()}, as set in Firehouse settings`)
       .on_click((_e, cx) => { localStorage.setItem("chats.archived.open", open ? "0" : "1"); cx.notify(); })
       .child(svg(`mods/chats/assets/${open ? "chevron-down" : "chevron-right"}.svg`).size(12).flex_none())
-      .child(div().flex_1().font_medium().child(`Archived · ${archived.length}`));
+      .child(div().flex_1().font_medium().child(`Archived · ${archived.length}`))
+      .when(open, (el) => el.child(div().id("chats-archived-remove-all").flex_none().px(6).py(2).rounded(4).text_size(11.5).text_color(t.dim)
+        .hover((st) => st.bg(t.raised).text_color(t.foreground)).tooltip("Remove all archived chats now")
+        .on_click((_e, cx) => {
+          cx.stop_propagation();
+          setShared("chats.removing", archived.map((chat) => chat.id));
+          const n = archived.length;
+          const detail = `Herdr moves ${n === 1 ? "its Claude conversation" : "their Claude conversations"} to the Trash.`;
+          openOverlay({ mod: "confirm", kind: "dialog", width: 420, height: 180, props: { title: `Remove ${n} archived ${n === 1 ? "chat" : "chats"}?`, detail, command: { name: "chats.remove", args: {} } } });
+        })
+        .child("Remove all")));
     return open ? [head, ...archived.map(row)] : [head];
   }
 

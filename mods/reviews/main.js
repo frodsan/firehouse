@@ -410,7 +410,7 @@ export default class Reviews extends View {
     const close = () => closeOverlay(props().overlay);
     const item = (key, label, icon, action) => h_flex().id(`menu-${key}`).h(28).px(10).gap(8).items_center().rounded(6).text_size(12.5).text_color(t.foreground)
       .cursor_pointer().hover((st) => st.bg(t.hover))
-      .on_click(() => { close(); action(); })
+      .on_click((_e, cx) => { close(); action(cx); })
       .child(svg(icon).size(13).flex_none().text_color(t.muted))
       .child(div().flex_1().truncate().child(label));
     return v_flex().id("reviews-menu").w_full().p(5).bg(t.popover)
@@ -423,7 +423,8 @@ export default class Reviews extends View {
       .when(Boolean(watchEntry(pr.url)), (el) => el.child(item("merge", merging(watchEntry(pr.url)) ? "Stop merge when ready" : "Merge when ready", SICON("pr-merged"),
         () => setMerge(pr.url, !merging(watchEntry(pr.url))))))
       .child(div().my(4).h(1).bg(t.border))
-      .child(item("github", "Open on GitHub", ICON("external-link"), () => exec("open", [pr.url])));
+      .child(item("github", "Open on GitHub", ICON("external-link"), () => exec("open", [pr.url])))
+      .child(item("github-copy", "Copy link", ICON("link"), (cx) => { cx.write_to_clipboard(pr.url); notify({ title: "Copied the link", body: pr.url, level: "success", timeout: 2000 }); }));
   }
 
   repoGroups(waiting, row, t) {
@@ -479,7 +480,7 @@ export default class Reviews extends View {
     const sleeping = live.filter(isSnoozed).sort((a, b) => snoozedUntil(a) - snoozedUntil(b));
     const done = Object.values(settled).filter((e) => !watchEntry(e.pr.url) && Date.now() - e.at < settledMs()).sort((a, b) => b.at - a.at);
     const following = Object.values(watched()).filter((e) => !e.remove && !live.some((pr) => pr.url === e.pr.url)).sort((a, b) => a.at - b.at);
-    const menu = (pr) => openOverlay({ mod: "reviews", kind: "popup", width: 240, height: watchEntry(pr.url) ? 197 : 169, props: { menu: { pr } } });
+    const menu = (pr) => openOverlay({ mod: "reviews", kind: "popup", width: 240, height: watchEntry(pr.url) ? 225 : 197, props: { menu: { pr } } });
     const selected = shared("reviews.selected");
     const row = (pr, grouped = false) => {
       const key = `review-${pr.url}`;

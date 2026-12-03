@@ -2791,7 +2791,7 @@ export default class Sessions extends View {
     const close = () => closeOverlay(p.overlay);
     const item = (key, label, action, icon) => h_flex().id(`menu-${key}`).h(28).px(10).gap(8).items_center().rounded(6).text_size(12.5).text_color(t.foreground)
       .cursor_pointer().hover((st) => st.bg(t.hover))
-      .on_click(() => { close(); action(); })
+      .on_click((_e, cx) => { close(); action(cx); })
       .child(icon ? svg(icon).size(13).flex_none().text_color(t.muted) : div().w(13).flex_none())
       .child(div().flex_1().truncate().child(label));
     const label = (text) => div().px(10).pt(6).pb(2).text_size(11).text_color(t.dim).child(text);
@@ -2835,7 +2835,8 @@ export default class Sessions extends View {
       .when(starred, (el) => el.child(item("snooze", isSnoozed ? `Snoozed ${snoozeWord(id)} ${snoozeLabel(id)}…` : "Snooze…", () => openOverlay({ mod: "sessions", kind: "popup", width: 280, height: 300, props: { menu: { id, snoozeOnly: true, prOpen: open } } }), ICON("clock"))))
       .when(starred, (el) => el.child(item("pin", pinned(id) ? "Unpin" : "Pin", () => setPinned(id, !pinned(id)), `mods/workspace-chrome/${pinned(id) ? "pin-off" : "pin"}.svg`)))
       .when(Boolean(url) || Boolean(this.repoUrl) || Boolean(updateFrom), (el) => el.child(line()))
-      .when(Boolean(url || this.repoUrl), (el) => el.child(item("github", "Open on GitHub", () => exec("open", [url || this.repoUrl]), ICON("external-link"))))
+      .when(Boolean(url || this.repoUrl), (el) => el.child(item("github", "Open on GitHub", () => exec("open", [url || this.repoUrl]), ICON("external-link")))
+        .child(item("github-copy", "Copy link", (cx) => { cx.write_to_clipboard(url || this.repoUrl); notify({ title: "Copied the link", body: url || this.repoUrl, level: "success", timeout: 2000 }); }, "mods/reviews/assets/link.svg")))
       .when(Boolean(updateFrom), (el) => el.child(item("update-base", "Update branch", () => {
         const space = spaces().find((s) => s.id === id);
         if (space) this.sendToClaude(space, updateBranchCommand(updateFrom));
