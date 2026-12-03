@@ -10,19 +10,16 @@ Read ~/.config/herdr-app/AGENTS.md, then add this layout from its latest release
 
 ### Enhancements
 
-- Settled has a Remove all button. It warns first about sessions with uncommitted changes, and lets you remove all of them or only the ones without changes. Removed sessions leave the list at once, and their worktrees and conversations are deleted in the background.
-- Removing one settled session works like Remove: it warns about uncommitted changes, then deletes everything. "Remove kept" is gone, since nothing is kept anymore.
-- The pull request panel shows a centered note when the session has no pull request yet, with the Fix switch to turn auto-fix on early.
-- The pull request panel explains in plain words when a session isn't in a git repo, or its repo isn't on GitHub.
-- When nothing waits for your review, Reviews says All caught up, with what you reviewed today, drafts and watched pull requests, instead of showing the last one you reviewed.
+- Settled has a Remove all button.
+- Removing a session also deletes its worktree and conversation.
+- Reviews says All caught up when nothing waits for you.
+- The pull request panel explains when there's no pull request, git repo or GitHub remote.
 
 ### Bug fixes
 
-- Turning on auto-fix from the right-click menu no longer closes the pull request panel right after opening it.
-- Run now in the pull request panel retries the failing checks and comments auto-fix already sent, and the status says when that is why it waits.
-- Worktrees are deleted with Worktrunk, so its remove hooks run, processes left in the worktree stop, and a merged branch is deleted with it.
-- Removing a session in its own worktree now deletes its worktree and Claude conversation too, even with uncommitted changes. The dialog says first what is lost. The branch stays, unless it is merged.
-- A pull request you already reviewed no longer stays in Reviews while GitHub's search lags behind. It moves to Recently reviewed.
+- Run now retries auto-fix, and the panel stays open after you turn it on from the menu.
+- Reviews no longer lists pull requests you already reviewed.
+- Worktrees are removed with Worktrunk, so its hooks run.
 
 ## 0.6.0 · 2026-12-02
 
