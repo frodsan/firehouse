@@ -105,6 +105,8 @@ async function fetchWatched(urls) {
 function watchStatus(entry) {
   const s = entry.state;
   if (!s) return "Checking…";
+  if (s.state === "MERGED") return "Merged";
+  if (s.state === "CLOSED") return "Closed";
   if (entry.job === "queued") return "In the merge queue";
   if (entry.job === "dropped") return "Left the merge queue";
   if (s.mergeable === "CONFLICTING") return "Conflicts";
@@ -291,10 +293,16 @@ export default class Reviews extends View {
           const s = states[url];
           if (!entry || !s) continue;
           const name = `${base(s.repo)}#${entry.pr.number}`;
-          if (entry.remove || s.state !== "OPEN") {
+          // Unpin: it leaves Pinned. A merged or closed one goes to Recently reviewed; one you approved is there already.
+          if (entry.remove) {
             if (entry.merge === "auto" && s.autoMerge && s.state === "OPEN") await gh(["pr", "merge", url, "--disable-auto"]);
             if (s.state !== "OPEN") setShared("reviews.settled", { ...settledReviews(), [url]: { pr: entry.pr, reason: s.state === "MERGED" ? "merged" : "closed", at: Date.now() } });
             setShared(WATCHED, Object.fromEntries(Object.entries(watched()).filter(([key]) => key !== url)));
+            continue;
+          }
+          // A pin stays until you unpin it, merged or not. Its row says Merged or Closed.
+          if (s.state !== "OPEN") {
+            if (entry.state?.state !== s.state) setShared(WATCHED, { ...watched(), [url]: { ...entry, state: s, job: null, pr: { ...entry.pr, title: s.title, state: s.state } } });
             continue;
           }
           const change = { state: s, pr: { ...entry.pr, title: s.title, isDraft: s.isDraft, ci: s.checks, reviewDecision: s.reviewDecision } };
@@ -446,7 +454,7 @@ export default class Reviews extends View {
       .child(div().my(4).h(1).bg(t.border))
       .child(item("snooze", isSnoozed(pr) ? `Snoozed until ${when(snoozedUntil(pr))}…` : "Snooze…", ICON("clock"), () => this.snooze(pr)))
       .child(div().my(4).h(1).bg(t.border))
-      .child(item("watch", watchEntry(pr.url) ? "Stop watching" : "Watch until merged", "mods/workspace-chrome/pin.svg", () => setWatched(pr, !watchEntry(pr.url))))
+      .child(item("watch", watchEntry(pr.url) ? "Unpin" : "Pin", "mods/workspace-chrome/pin.svg", () => setWatched(pr, !watchEntry(pr.url))))
       .when(Boolean(watchEntry(pr.url)), (el) => el.child(item("merge", merging(watchEntry(pr.url)) ? "Stop merge when ready" : "Merge when ready", SICON("pr-merged"),
         () => setMerge(pr.url, !merging(watchEntry(pr.url))))))
       .when(settledReviews()[pr.url]?.reason === "commented", (el) => el.child(item("reviewed", "Mark as reviewed", SICON("check"), () => {
@@ -539,7 +547,7 @@ export default class Reviews extends View {
     const watchRow = (e) => {
       const status = watchStatus(e);
       const color = ["Conflicts", "CI failing", "Changes requested", "Left the merge queue"].includes(status) ? t.blocked
-        : ["Ready to merge", "In the merge queue"].includes(status) ? t.done : t.dim;
+        : ["Ready to merge", "In the merge queue", "Merged"].includes(status) ? t.done : t.dim;
       const mergeTip = e.merge === "queue" ? "Merge when ready: Herdr adds it to the merge queue once it is approved and green"
         : e.merge === "auto" ? "Auto-merge is on: GitHub merges this PR when it is ready" : "Turning on merge when ready…";
       return h_flex().id(`review-watched-${e.pr.url}`).px(8).py(6).gap(8).items_center().rounded(8).cursor_pointer()
@@ -566,13 +574,13 @@ export default class Reviews extends View {
           .child(h_flex().gap(6).items_center().text_size(12.5).text_color(t.muted).child(svg(SICON("check")).size(12).text_color(t.done)).child("All caught up"))
           .child(div().pl(18).text_size(11.5).text_color(t.dim).child(`Checked ${ago(new Date(data.at).toISOString())} ago · every ${Math.round(refreshMs() / 60000)} min`))))
         .children(this.repoGroups(waiting, row, t))
-        .children(this.folded("watching", "mods/workspace-chrome/pin.svg", "Watching", following.map(watchRow), t, true))
+        .children(this.folded("watching", "mods/workspace-chrome/pin.svg", "Pinned", following.map(watchRow), t, true))
         .children(this.folded("awaiting", SICON("clock"), "Awaiting reply", awaiting.map((pr) => row(pr)), t))
         .children(this.folded("drafts", ICON("pr-draft"), "Drafts", drafts.map((pr) => row(pr)), t))
         .children(this.folded("snoozed", ICON("clock"), "Snoozed", sleeping.map((pr) => row(pr)), t))
         .children(this.folded("settled", SICON("check"), "Recently reviewed", done.map(settledRow), t, false, {
           label: "Clear",
-          tip: "Clear the pull requests you reviewed from this list. Watched ones stay.",
+          tip: "Clear the pull requests you reviewed from this list. Pinned ones stay.",
           onClick: () => {
             const shown = new Set(done.map((e) => e.pr.url));
             setShared("reviews.settled", Object.fromEntries(Object.entries(settledReviews()).filter(([url]) => !shown.has(url))));
@@ -1270,12 +1278,13 @@ export default class Reviews extends View {
     });
   }
 
-  // Not watched: "Watch". Watched: a Merge when ready toggle. Stop watching is in the row menu.
+  // Not pinned: "Pin". Pinned: a Merge when ready toggle. Unpin is in the row menu.
   watchButton(t, pr) {
     const entry = watchEntry(pr.url);
+    if (entry?.state && entry.state.state !== "OPEN") return div();
     const on = merging(entry);
     const [label, icon, tip, action] = !entry
-      ? ["Watch", "mods/workspace-chrome/pin.svg", "Keep this PR in the Watching list until it merges or closes", () => setWatched(pr, true)]
+      ? ["Pin", "mods/workspace-chrome/pin.svg", "Keep this pull request under Pinned until it merges or closes", () => setWatched(pr, true)]
       : [on ? "Merge when ready ✓" : "Merge when ready", SICON("pr-merged"), on ? "Turn off merge when ready" : "Add it to the merge queue, or turn on auto-merge, once it is approved and green", () => setMerge(pr.url, !on)];
     return h_flex().id("review-watch").flex_none().h(30).px(12).gap(6).items_center().rounded(7).text_size(12.5).cursor_pointer()
       .bg(t.raised).border_1().border_color(t.border).hover((st) => st.bg(t.hover))
@@ -1548,7 +1557,7 @@ export default class Reviews extends View {
       .child(v_flex().items_center().gap(4)
         .when(reviewed > 0, (el) => el.child(line(`You reviewed ${reviewed} ${reviewed === 1 ? "pull request" : "pull requests"} today.`)))
         .when(drafts > 0, (el) => el.child(line(`${drafts} ${drafts === 1 ? "draft asks" : "drafts ask"} for your review. ${drafts === 1 ? "It shows" : "They show"} here when ready.`)))
-        .when(watching > 0, (el) => el.child(line(`You watch ${watching} ${watching === 1 ? "pull request" : "pull requests"} until ${watching === 1 ? "it merges" : "they merge"}.`)))
+        .when(watching > 0, (el) => el.child(line(`You pinned ${watching} ${watching === 1 ? "pull request" : "pull requests"}. ${watching === 1 ? "It stays" : "They stay"} until merged.`)))
         .when(Boolean(data?.at), (el) => el.child(div().text_size(11.5).text_color(t.dim).child(`Checked ${ago(new Date(data.at).toISOString())} ago. Firehouse checks every ${Math.round(refreshMs() / 60000)} min.`))))
       .child(this.button(t, "caught-up-refresh", "refresh", isRefreshing() ? "Checking…" : "Check now", () => { if (!isRefreshing()) setShared("reviews.refresh", Date.now()); }));
   }

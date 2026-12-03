@@ -18,6 +18,7 @@ Read ~/.config/herdr-app/AGENTS.md, then add this layout from its latest release
 ### Enhancements
 
 - Comment boxes in Reviews grow as you type.
+- "Watch until merged" in Reviews is now "Pin". A pinned pull request stays under Pinned, even after it merges, until you unpin it.
 - A pull request you only commented on waits under "Awaiting reply" in Reviews, and comes back up when someone replies or asks you again. "Mark as reviewed" in its right-click menu moves it on.
 
 ## 0.7.0 · 2026-12-03
