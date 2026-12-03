@@ -12,7 +12,11 @@ Read ~/.config/herdr-app/AGENTS.md, then add this layout from its latest release
 
 - Recently reviewed in Reviews has a "Clear" button.
 - Archived in Chats has a "Remove all" button.
-- The right-click menu on a session or a review has "Copy GitHub URL", next to "Open on GitHub".
+- The right-click menu on a session or a review has "Copy GitHub URL", next to "Open on GitHub". Comments in a review have it too.
+
+### Enhancements
+
+- Comment boxes in Reviews start bigger and grow as you type.
 
 ## 0.7.0 · 2026-12-03
 

@@ -238,9 +238,9 @@ export default class Reviews extends View {
       this.rules = {};
       this.me = {};
       this.toggled = new Set();
-      this.newComment = TextareaState.new({ placeholder: "Leave a comment", rows: 3 });
+      this.newComment = TextareaState.new({ placeholder: "Leave a comment", rows: 5 });
       this.newComment.on("change", (_e, cx) => cx.notify());
-      this.reviewBody = TextareaState.new({ placeholder: "Leave a comment", rows: 4 });
+      this.reviewBody = TextareaState.new({ placeholder: "Leave a comment", rows: 6 });
       this.reviewBody.on("change", (_e, cx) => cx.notify());
       this.fileFilter = null;
       this.tab = ["files", "checks"].includes(localStorage.getItem("tab")) ? localStorage.getItem("tab") : "description";
@@ -480,7 +480,7 @@ export default class Reviews extends View {
     const sleeping = live.filter(isSnoozed).sort((a, b) => snoozedUntil(a) - snoozedUntil(b));
     const done = Object.values(settled).filter((e) => !watchEntry(e.pr.url) && Date.now() - e.at < settledMs()).sort((a, b) => b.at - a.at);
     const following = Object.values(watched()).filter((e) => !e.remove && !live.some((pr) => pr.url === e.pr.url)).sort((a, b) => a.at - b.at);
-    const menu = (pr) => openOverlay({ mod: "reviews", kind: "popup", width: 240, height: watchEntry(pr.url) ? 225 : 197, props: { menu: { pr } } });
+    const menu = (pr) => openOverlay({ mod: "reviews", kind: "popup", width: 240, height: watchEntry(pr.url) ? 229 : 201, props: { menu: { pr } } });
     const selected = shared("reviews.selected");
     const row = (pr, grouped = false) => {
       const key = `review-${pr.url}`;
@@ -1003,7 +1003,7 @@ export default class Reviews extends View {
         this.previews?.delete("comment");
         this.newComment.focus?.();
       }))
-      .when(Boolean(e.url), (el) => el.child(pill("link", "Copy link", "link", (cx) => cx.write_to_clipboard(e.url))));
+      .when(Boolean(e.url), (el) => el.child(pill("link", "Copy GitHub URL", "link", (cx) => cx.write_to_clipboard(e.url))));
   }
 
   reactionsRow(t, subjectId, list, extra = null) {
@@ -1065,9 +1065,13 @@ export default class Reviews extends View {
       .on_click((_e, cx) => { if (id === "preview") this.previews.add(key); else this.previews.delete(key); cx.notify(); })
       .child(label);
     const text = state.value().trim();
+    // The box grows with its text, a line for each new or wrapped line of about 90 characters, up to 18 lines;
+    // past that it scrolls. It starts at `rows` lines.
+    const lines = state.value().split("\n").reduce((n, line) => n + Math.max(1, Math.ceil(line.length / 90)), 0);
+    const height = Math.min(18, Math.max(rows, lines + 1)) * 20 + 16;
     return v_flex().gap(6)
       .child(h_flex().gap(4).child(toggle("write", "Write", !preview)).child(toggle("preview", "Preview", preview)))
-      .child(div().w_full().min_h(rows * 22).rounded(8).border_1().border_color(t.input).bg(t.background).p(8)
+      .child(div().w_full().when(!preview, (el) => el.h(height)).min_h(rows * 20 + 16).rounded(8).border_1().border_color(t.input).bg(t.background).p(8)
         .when(!preview, (el) => el.child(Textarea.new(state).size_full().text_size(12.5).text_color(t.foreground)))
         .when(preview, (el) => el.text_size(12.5).text_color(text ? t.foreground : t.dim)
           .child(text ? TextView.markdown(`${key}-preview-${text.length}`, linkRefs(text, this.repo)).selectable(true) : "Nothing to preview.")));
@@ -1084,7 +1088,7 @@ export default class Reviews extends View {
     const pr = this.pr;
     const busy = this.posting === "comment";
     return v_flex().gap(8)
-      .child(this.input(t, this.newComment, 3, "comment"))
+      .child(this.input(t, this.newComment, 5, "comment"))
       .child(h_flex().gap(10).items_center()
         .child(div().flex_1().text_size(11.5).text_color(t.blocked).child(this.postError?.where === "comment" ? this.postError.text : ""))
         .child(this.sendButton(t, "comment-send", "Comment", busy, (_e, cx) => {
@@ -1104,7 +1108,7 @@ export default class Reviews extends View {
   }
 
   startDraft(target, cx) {
-    const state = TextareaState.new({ placeholder: target.kind === "reply" ? "Reply" : "Comment on this line", rows: 3 });
+    const state = TextareaState.new({ placeholder: target.kind === "reply" ? "Reply" : "Comment on this line", rows: 5 });
     state.on("change", (_e, cx) => cx.notify());
     this.draft = { ...target, state };
     this.previews?.delete("draft");
@@ -1118,7 +1122,7 @@ export default class Reviews extends View {
     const draft = this.draft;
     const busy = this.posting === "draft";
     return v_flex().mx(14).my(6).gap(8).p(10).rounded(8).border_1().border_color(t.border).bg(t.raised)
-      .child(this.input(t, draft.state, 3, "draft"))
+      .child(this.input(t, draft.state, 5, "draft"))
       .child(h_flex().gap(8).items_center()
         .child(div().flex_1().text_size(11.5).text_color(t.blocked).child(this.postError?.where === "draft" ? this.postError.text : ""))
         .child(div().id("draft-cancel").px(12).py(5).rounded(7).text_size(12.5).text_color(t.muted).border_1().border_color(t.border).cursor_pointer().hover((st) => st.bg(t.hover))
@@ -1236,7 +1240,7 @@ export default class Reviews extends View {
     return v_flex().gap(14).p(16).rounded(10).border_1().border_color(t.border).bg(t.surface)
       .child(h_flex().items_center().child(div().flex_1().text_size(14).font_semibold().child("Finish your review"))
         .when(pending > 0, (el) => el.child(div().text_size(12).text_color(t.dim).child(`${pending} pending comment${pending === 1 ? "" : "s"}`))))
-      .child(this.input(t, this.reviewBody, 4, "review"))
+      .child(this.input(t, this.reviewBody, 6, "review"))
       .child(v_flex().gap(4).children(kinds.map(option)))
       .child(h_flex().gap(8).items_center()
         .child(div().flex_1().text_size(11.5).text_color(t.blocked).child(this.postError?.where === "review" ? this.postError.text : ""))
