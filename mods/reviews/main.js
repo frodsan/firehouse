@@ -851,7 +851,7 @@ export default class Reviews extends View {
       }
     };
     const half = (entry, side, kind) => {
-      const spot = entry ? { path: file.filename, side, line: entry.n } : null;
+      const spot = entry ? { path: file.filename, side, line: entry.n, text: entry.text ?? "" } : null;
       return h_flex().id(`half-${file.filename}-${rows.length}-${side}`).w("50%").min_w(0).overflow_hidden().font_family(mono).text_size(11.5)
         .when(side === "RIGHT", (el) => el.border_l_1().border_color(t.border))
         .when(Boolean(spot), (el) => el.cursor_pointer().hover((st) => st.bg(t.hover)).on_click((_e, cx) => { this.startDraft({ kind: "line", ...spot }, cx); }))
@@ -919,7 +919,7 @@ export default class Reviews extends View {
       else if (line.startsWith("-")) { at = ["LEFT", oldLine]; oldLine += 1; }
       else if (line.startsWith("+")) { at = ["RIGHT", newLine]; newLine += 1; }
       else { at = ["RIGHT", newLine]; oldLine += 1; newLine += 1; }
-      const spot = at ? { path: file.filename, side: at[0], line: at[1] } : null;
+      const spot = at ? { path: file.filename, side: at[0], line: at[1], text: line.slice(1) } : null;
       rows.push(div().id(`line-${file.filename}-${rows.length}`).px(14).font_family(mono).text_size(11.5).whitespace_normal()
         .when(Boolean(spot), (el) => el.cursor_pointer().hover((st) => st.bg(t.hover)).on_click((_e, cx) => { this.startDraft({ kind: "line", ...spot }, cx); }))
         .when(line.startsWith("+"), (el) => el.text_color(t.done))
@@ -1221,6 +1221,18 @@ export default class Reviews extends View {
     return v_flex().mx(14).my(6).gap(8).p(10).rounded(8).border_1().border_color(t.border).bg(t.raised)
       .child(this.input(t, draft.state, 3, "draft"))
       .child(h_flex().gap(8).items_center()
+        // Suggest, like GitHub's suggestion button: the line goes into the box as a suggestion block to edit.
+        // GitHub takes suggestions only on the new code, the right side.
+        .when(draft.kind === "line" && draft.side === "RIGHT", (el) => el.child(div().id("draft-suggest").px(10).py(5).rounded(7).text_size(12.5).text_color(t.muted).border_1().border_color(t.border).cursor_pointer().hover((st) => st.bg(t.hover))
+          .tooltip("Suggest a change to this line")
+          .on_click((_e, cx) => {
+            const current = draft.state.value().replace(/\s+$/, "");
+            draft.state.set_value(`${current ? `${current}\n\n` : ""}\`\`\`suggestion\n${draft.text ?? ""}\n\`\`\`\n`);
+            this.previews?.delete("draft");
+            draft.state.focus?.();
+            cx.notify();
+          })
+          .child("Suggest")))
         .child(div().flex_1().text_size(11.5).text_color(t.blocked).child(this.postError?.where === "draft" ? this.postError.text : ""))
         .child(div().id("draft-cancel").px(12).py(5).rounded(7).text_size(12.5).text_color(t.muted).border_1().border_color(t.border).cursor_pointer().hover((st) => st.bg(t.hover))
           .on_click((_e, cx) => { this.draft = null; cx.notify(); }).child("Cancel"))

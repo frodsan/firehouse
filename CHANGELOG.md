@@ -8,6 +8,10 @@ Read ~/.config/herdr-app/AGENTS.md, then add this layout from its latest release
 
 ## Unreleased
 
+### New features
+
+- When you comment on a changed line in a review, "Suggest" adds a GitHub suggestion with that line, ready to edit.
+
 ### Enhancements
 
 - Merge when ready merges only in your merge hours, also in repos without a merge queue, and only on weekdays. You can change both in Firehouse settings.
