@@ -208,7 +208,6 @@ export default class Settings extends View {
           // The agent in use shows as picked: the one chosen, or else the first installed one. Only installed agents show.
           row("Agent", "The agent that new sessions and chats start.",
             h_flex().gap(4).flex_wrap().children(AGENT_IDS.filter((id) => !agents().at || agents()[id]).map((id) => choice(`codingAgent-${id}`, AGENT_NAMES[id], agentInUse() === id, () => setConf({ codingAgent: id }))))),
-          row("New session options", "Whether the New session dialog shows the agent, model, effort and mode, or folds them under one row.", chips("composerAgentOpen", [[false, "Folded"], [true, "Open"]])),
           ...(agentInUse() === "opencode"
             ? (() => {
                 const models = agents().opencodeModels ?? [];
@@ -225,7 +224,8 @@ export default class Settings extends View {
               ])))
         .child(group("New sessions",
           row("Branch prefix", "New worktree branches start with this, e.g. me/fix-login-1a2b. To run a command in each new worktree, add a post-start hook to Worktrunk's config.", input(this.branchPrefix)),
-          row("Prompt placeholder", "The gray text in an empty New session prompt. Leave it empty for the default.", input(this.composerPlaceholder))))
+          row("Prompt placeholder", "The gray text in an empty New session prompt. Leave it empty for the default.", input(this.composerPlaceholder)),
+          row("Agent options", "Whether the New session dialog shows the agent, model, effort and mode, or folds them under one row.", chips("composerAgentOpen", [[false, "Folded"], [true, "Open"]]))))
         .child(group("Settling",
           row("Auto-settle", "Settle a session when its pull request merges or closes. You can still turn it off per session.", onOff("autoSettle")),
           row("Keep settled sessions for", "After that, Herdr deletes a settled session's worktree, with any uncommitted changes, and its conversation. The branch always stays, with its commits.", this.spanControl("settledDays", days, choice, t))))
