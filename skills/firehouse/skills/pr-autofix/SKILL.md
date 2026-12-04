@@ -12,13 +12,13 @@ Work in this worktree, in this order: conflicts, then CI, then comments. A merge
 
 ## Rules
 
-Read `~/.claude/skills/firehouse/skills/pr-fix/SKILL.md` and follow its Rules. Never reply in a thread that the author started (origin `author`).
+Read `../pr-fix/SKILL.md`, from this skill's folder, and follow its Rules. Never reply in a thread that the author started (origin `author`).
 
 Reply only in threads that the review bot started (origin `bot`). In a teammate's thread (origin `human`), never reply, react or resolve, because the author answers teammates in person. Fix it and push when the rules below say to, then leave the thread open and list it in the report.
 
 ## 1. Conflicts
 
-Update the branch as `~/.claude/skills/firehouse/skills/update-branch/SKILL.md` says.
+Update the branch as `../update-branch/SKILL.md`, from this skill's folder, says.
 
 ## 2. Failing CI
 
