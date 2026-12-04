@@ -20,6 +20,7 @@ Read ~/.config/herdr-app/AGENTS.md, then add this layout from its latest release
 
 - "Remove all" in Settled shows a spinner while it looks for uncommitted changes, and the check is faster.
 - In a review, a long title gets a smaller font, and a very long one ends in "…", with the full title on hover.
+- The Firehouse skills are named "firehouse-pr-fix" and so on, and also load in opencode and other coding agents. The update installs them again under the new names.
 
 ### Bug fixes
 

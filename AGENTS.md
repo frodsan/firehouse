@@ -2,7 +2,7 @@
 
 The instructions for coding agents that work in this repo. `CLAUDE.md` imports this file for Claude Code.
 
-Firehouse is a Herdr layout for running many coding agent sessions on git repos. For now it starts Claude Code. The repo has the same folders as `~/.config/herdr-app`: `layouts/`, `mods/`, `themes/`, `keys.json` and `firehouse/`. The skills are in `skills/firehouse`. `RECIPE.md` describes how everything works.
+Firehouse is a Herdr layout for running many coding agent sessions on git repos. For now it starts Claude Code. The repo has the same folders as `~/.config/herdr-app`: `layouts/`, `mods/`, `themes/`, `keys.json` and `firehouse/`. The skills are in `skills/`, one `firehouse-<name>` folder each. `RECIPE.md` describes how everything works.
 
 ## Keep work and secrets out
 

@@ -1,5 +1,5 @@
 ---
-name: spin-off
+name: firehouse-spin-off
 description: Start a side task (usually a separate PR) as a new background Herdr session with its own worktree and a written brief, then continue the current task. Use when the user says "spin off", "spin this off", or asks to do related work in parallel without leaving this session.
 ---
 

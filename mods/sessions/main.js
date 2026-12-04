@@ -155,7 +155,7 @@ async function autoFixState(cwd, on) {
 }
 
 function autoFixPrompt(state, parts) {
-  const out = [`/firehouse:pr-autofix Auto-fix round for PR #${state.number} (${state.url}).`];
+  const out = [`/firehouse-pr-autofix Auto-fix round for PR #${state.number} (${state.url}).`];
   if (parts.conflict) out.push(`Merge conflicts with ${state.baseRefName}.`);
   if (parts.checks.length) out.push([
     `Failing checks on ${state.headRefOid.slice(0, 8)}:`,
@@ -345,17 +345,24 @@ const WELCOME_TOOLS = [
   ["nvim", "command -v nvim", "Files opens Neovim beside Claude.", "brew install neovim ripgrep fd tree-sitter-cli, then git clone https://github.com/LazyVim/starter ~/.config/nvim"],
   ["lazygit", "command -v lazygit", "Changes opens lazygit beside Claude.", "brew install lazygit"],
 ];
-const WELCOME_SKILLS = ["pr-autofix", "pr-fix", "update-branch", "spin-off"];
-const SKILLS_DIR = () => `${home()}/.claude/skills/firehouse`;
-// Replaces ~/.claude/skills/firehouse with skills/firehouse from the release of version $1.
+const WELCOME_SKILLS = ["firehouse-pr-autofix", "firehouse-pr-fix", "firehouse-update-branch", "firehouse-spin-off"];
+const SKILLS_DIR = () => `${home()}/.claude/skills`;
+// Installs the skills of the release of version $1: each skills/firehouse-<name> goes to ~/.agents/skills,
+// which opencode and other coding agents read, with a link from ~/.claude/skills for Claude Code. A skill
+// that is a link already comes from a clone, where dev/install.sh keeps it. The old plugin folder,
+// ~/.claude/skills/firehouse, goes away.
 const SKILLS_SCRIPT = `set -e
-D="$HOME/.claude/skills/firehouse"
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 curl -fsSL -o "$T/release.tar.gz" "https://github.com/frodsan/firehouse/archive/refs/tags/v$1.tar.gz" || { echo "Could not download Firehouse $1 from GitHub." >&2; exit 1; }
 tar -xzf "$T/release.tar.gz" -C "$T"
-mkdir -p "$HOME/.claude/skills"
-rm -rf "$D.new"; cp -R "$T"/firehouse-*/skills/firehouse "$D.new"
-rm -rf "$D"; mv "$D.new" "$D"`;
+mkdir -p "$HOME/.agents/skills" "$HOME/.claude/skills"
+for S in "$T"/firehouse-*/skills/firehouse-*/; do
+  N=$(basename "$S"); A="$HOME/.agents/skills/$N"; C="$HOME/.claude/skills/$N"
+  [ -L "$A" ] && continue
+  rm -rf "$A.new"; cp -R "$S" "$A.new"; rm -rf "$A"; mv "$A.new" "$A"
+  [ -L "$C" ] || { rm -rf "$C"; ln -s "$A" "$C"; }
+done
+[ -L "$HOME/.claude/skills/firehouse" ] || rm -rf "$HOME/.claude/skills/firehouse"`;
 
 async function branchSlug(text, folder) {
   const repo = base(folder).toLowerCase().split(/[^a-z0-9]+/);
@@ -2669,9 +2676,10 @@ export default class Sessions extends View {
       });
     }
     cx.spawn(async (cx) => {
-      const results = await Promise.all(WELCOME_SKILLS.map((name) => exec("test", ["-e", `${SKILLS_DIR()}/skills/${name}/SKILL.md`]).then((r) => r.code === 0).catch(() => false)));
+      const results = await Promise.all(WELCOME_SKILLS.map((name) => exec("test", ["-e", `${SKILLS_DIR()}/${name}/SKILL.md`]).then((r) => r.code === 0).catch(() => false)));
       this.checks.skills = results.every(Boolean);
-      this.skillsLinked = (await exec("test", ["-L", SKILLS_DIR()]).catch(() => null))?.code === 0;
+      // A clone links the skills into ~/.agents/skills. The release install copies them there.
+      this.skillsLinked = (await exec("test", ["-L", `${home()}/.agents/skills/${WELCOME_SKILLS[0]}`]).catch(() => null))?.code === 0;
       cx.notify();
     });
   }

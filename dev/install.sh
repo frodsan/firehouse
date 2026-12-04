@@ -4,8 +4,8 @@
 # People who only use Firehouse install it with the Claude prompt in the README.
 # It links the layout and themes into ~/.config/herdr-app, and VERSION and CHANGELOG.md
 # into ~/.config/herdr-app/firehouse. It copies the mods, because Herdr reloads copied mods
-# but not linked ones, and links the skills into ~/.claude/skills/firehouse for Claude Code
-# and into ~/.agents/skills/<name>, one skill per folder, which opencode and other agents read.
+# but not linked ones, and links each skill, named firehouse-<name>, into ~/.claude/skills for
+# Claude Code and into ~/.agents/skills, which opencode and other coding agents read.
 # It merges the Firehouse keys into your keys.json, because Herdr reads that file as the whole
 # key map: a link to the Firehouse keys alone would drop the Herdr defaults.
 
@@ -13,9 +13,8 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 HERDR="${HERDR_APP_HOME:-$HOME/.config/herdr-app}"
-SKILLS="$HOME/.claude/skills/firehouse"
+CLAUDE_SKILLS="$HOME/.claude/skills"
 AGENT_SKILLS="$HOME/.agents/skills"
-OLD_OPENCODE_SKILLS="${XDG_CONFIG_HOME:-$HOME/.config}/opencode/skills"
 FORCE="${FORCE:-0}"
 SYNC_ONLY=0
 
@@ -30,7 +29,7 @@ usage() {
   echo
   echo "Links the Firehouse layout and themes into $HERDR, and VERSION and"
   echo "CHANGELOG.md into $HERDR/firehouse. Copies the mods there and links the skills"
-  echo "into $SKILLS. Merges the Firehouse keys into $HERDR/keys.json."
+  echo "into $CLAUDE_SKILLS and $AGENT_SKILLS. Merges the Firehouse keys into $HERDR/keys.json."
   echo "An existing link is replaced. An existing file is left alone unless you pass"
   echo "--force or set FORCE=1, which moves it to <name>.bak first."
   echo "With --sync, it only copies the mods and merges the keys, for example after a git pull."
@@ -125,11 +124,15 @@ sync_mods
 merge_keys
 
 echo "==> Skills"
-link "$ROOT/skills/firehouse" "$SKILLS"
-for skill in "$ROOT"/skills/firehouse/skills/*/; do
+for skill in "$ROOT"/skills/firehouse-*/; do
   name="$(basename "$skill")"
+  link "${skill%/}" "$CLAUDE_SKILLS/$name"
   link "${skill%/}" "$AGENT_SKILLS/$name"
-  # An earlier version linked them into the opencode folder. That copy would load twice.
-  old="$OLD_OPENCODE_SKILLS/$name"
-  if [[ -L "$old" && "$(readlink "$old")" == "${skill%/}" ]]; then rm "$old"; echo "  removed  ${old/#$HOME/~}"; fi
+done
+# Earlier versions linked the skills as one Claude plugin, ~/.claude/skills/firehouse, and without the
+# firehouse- prefix into ~/.agents/skills and ~/.config/opencode/skills. Those links point into this
+# clone at folders that are gone now.
+for old in "$CLAUDE_SKILLS/firehouse" "$AGENT_SKILLS"/{pr-autofix,pr-fix,spin-off,update-branch} \
+  "${XDG_CONFIG_HOME:-$HOME/.config}"/opencode/skills/{pr-autofix,pr-fix,spin-off,update-branch}; do
+  if [[ -L "$old" && "$(readlink "$old")" == "$ROOT/"* ]]; then rm "$old"; echo "  removed  ${old/#$HOME/~}"; fi
 done

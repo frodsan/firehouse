@@ -1,6 +1,6 @@
 ---
-name: update-branch
-description: Merge the latest base branch into the current branch, fix the conflicts, then commit and push. Herdr sends it as /firehouse:update-branch from the session menu and the PR panel.
+name: firehouse-update-branch
+description: Merge the latest base branch into the current branch, fix the conflicts, then commit and push. Herdr sends it from the session menu and the PR panel.
 disable-model-invocation: true
 ---
 
