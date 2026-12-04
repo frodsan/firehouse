@@ -12,6 +12,7 @@ Read ~/.config/herdr-app/AGENTS.md, then add this layout from its latest release
 
 - "Files changed" in a review has a search box that filters the files by path.
 - Reviews has an "Assigned to you" group at the top, with the pull requests assigned to you that you did not open, drafts too.
+- A pull request assigned to you has "Merge when ready" without pinning it first. On a draft, it marks it ready for review first.
 
 ### Bug fixes
 
