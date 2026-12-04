@@ -10,7 +10,7 @@ Read ~/.config/herdr-app/AGENTS.md, then add this layout from its latest release
 
 ### Bug fixes
 
-- Fix: a reaction in a review shows at once, and posting or resolving no longer reloads the whole view.
+- Fix: a reaction in a review shows at once. Posting, resolving or a new commit no longer reloads the whole view.
 
 ## 0.9.0 · 2026-12-04
 

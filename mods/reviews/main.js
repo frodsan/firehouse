@@ -632,8 +632,11 @@ export default class Reviews extends View {
     const key = `${pr.url}@${pr.headRefOid}`;
     const current = this.details[key];
     if (current && !current.stale) return current;
-    // A reload keeps what is on screen until the new data is in, so the view does not flash Loading.
-    const previous = current?.stale ? current : null;
+    // A reload, or a new commit, keeps what is on screen until the new data is in, so the view does not
+    // flash Loading. The last commit's data stands in for a new one.
+    const older = !current ? Object.entries(this.details).find(([k, d]) => k.startsWith(`${pr.url}@`) && !d.loading && !d.error)?.[0] : null;
+    const previous = current?.stale ? current : older ? this.details[older] : null;
+    if (older) delete this.details[older];
     this.details[key] = previous ? { ...previous, stale: false } : { loading: true };
     cx.spawn(async (cx) => {
       try {
