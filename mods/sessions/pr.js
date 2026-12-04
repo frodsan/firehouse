@@ -440,7 +440,7 @@ export class PullRequestPanel {
         .child(h_flex().id("pr-autofix-early").mt(16).h(28).px(8).gap(8).items_center().rounded(6).text_size(12).cursor_pointer().hover((st) => st.bg(t.hover))
           .tooltip("Turn it on now: when the agent opens the pull request, it fixes failed checks, conflicts and review comments.")
           .on_click((_e, cx) => {
-            const all = { ...(shared("pr.autoFix") ?? {}) };
+            const all = { ...shared("pr.autoFix") };
             if (all[c.s.id]) delete all[c.s.id];
             else all[c.s.id] = { handled: [], rounds: 0, kick: true };
             setShared("pr.autoFix", all);
@@ -542,11 +542,11 @@ export class PullRequestPanel {
         return el.child(divider().mt(14)).child(this.heading(`Automatically${on.length ? ` · ${on.join(", ")} on` : ""}`, t, null, { id: "auto-toggle", open: autoOpen, onClick: () => { if (autoOpen) localStorage.setItem("auto.foldedAt", String(Date.now())); localStorage.setItem("auto.open", autoOpen ? "0" : "1"); } }))
           .when(autoOpen, (el) => el.child(v_flex().gap(1)
             .child(toggle("pr-autofix", "Fix", "The agent fixes failed checks, conflicts and review comments.", autoFix, "wrench", () => {
-              const all = { ...(shared("pr.autoFix") ?? {}) };
+              const all = { ...shared("pr.autoFix") };
               if (all[c.s.id]) delete all[c.s.id];
               else all[c.s.id] = { handled: [], rounds: 0, kick: true };
               setShared("pr.autoFix", all);
-              const status = { ...(shared("pr.autoFixStatus") ?? {}) };
+              const status = { ...shared("pr.autoFixStatus") };
               delete status[c.s.id];
               setShared("pr.autoFixStatus", status);
             }))
@@ -556,7 +556,7 @@ export class PullRequestPanel {
               run("sessions.requests");
             })))
             .child(toggle("pr-autosettle", "Settle", "Settle the session when the pull request merges or closes.", autoSettle, "check-check", () => {
-              const all = { ...(shared("sessions.noAutoSettle") ?? {}) };
+              const all = { ...shared("sessions.noAutoSettle") };
               if (autoSettle) all[c.s.id] = true;
               else delete all[c.s.id];
               setShared("sessions.noAutoSettle", all);

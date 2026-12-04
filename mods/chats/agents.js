@@ -102,7 +102,7 @@ export function defaultAgent(setting) {
 
 // The agent of a session, from sessions.agent, or Claude Code for sessions from before agents.
 export const agentOf = (spaceId) => AGENTS[(shared("sessions.agent") ?? {})[spaceId]] ?? AGENTS.claude;
-export const setAgentOf = (spaceId, id) => setShared("sessions.agent", { ...(shared("sessions.agent") ?? {}), [spaceId]: id });
+export const setAgentOf = (spaceId, id) => setShared("sessions.agent", { ...shared("sessions.agent"), [spaceId]: id });
 
 // The pane of a session that runs any agent.
 export const isAgentPane = (p) => Object.values(AGENTS).some((a) => a.isPane(p));

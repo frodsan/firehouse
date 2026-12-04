@@ -31,7 +31,7 @@ function claudePane(s, ps) {
 }
 
 const DAY = 86400000;
-const quickFlags = () => { const c = { quickModel: "haiku", quickEffort: "low", ...(shared("firehouse.settings") ?? {}) }; return ["--model", c.quickModel, ...(c.quickEffort ? ["--effort", c.quickEffort] : [])]; };
+const quickFlags = () => { const c = { quickModel: "haiku", quickEffort: "low", ...shared("firehouse.settings") }; return ["--model", c.quickModel, ...(c.quickEffort ? ["--effort", c.quickEffort] : [])]; };
 const keepDays = () => (shared("firehouse.settings") ?? {}).archivedDays ?? 7;
 const keepLabel = () => {
   let left = Math.round(keepDays() * 1440);
@@ -82,7 +82,7 @@ async function firstStartSinceBoot(key) {
 }
 
 const setArchived = (id, on) => updateChatsMeta((m) => {
-  m[id] = { ...(m[id] ?? {}) };
+  m[id] = { ...m[id] };
   if (on) m[id].archivedAt = Date.now();
   else delete m[id].archivedAt;
 });
@@ -151,7 +151,7 @@ export default class Chats extends View {
         const answer = await quickAsk(AGENTS.claude, `${TITLE_PROMPT}\n\n<message>\n${text.slice(0, 2000)}\n</message>`, quickFlags(), shellRun);
         const title = answer.split("\n").map((l) => l.trim()).find(Boolean)?.replace(/^["'“]+|["'”.]+$/g, "").slice(0, 60);
         if (!title) continue;
-        await updateChatsMeta((all) => { all[id] = { ...(all[id] ?? {}), name: title, titled: true }; });
+        await updateChatsMeta((all) => { all[id] = { ...all[id], name: title, titled: true }; });
         const spaceId = map("chats.space")[id];
         if (spaces().some((sp) => sp.id === spaceId)) run("space.rename", { id: spaceId, name: title });
         setShared("chats.changed", Date.now());
@@ -222,7 +222,7 @@ export default class Chats extends View {
       const chat = links.find(([, spaceId]) => spaceId === sp.id)?.[0];
       if (chat) names[chat] = name;
     }
-    if (Object.keys(names).length) updateChatsMeta((m) => { for (const [id, name] of Object.entries(names)) m[id] = { ...(m[id] ?? {}), name }; }).catch(() => null);
+    if (Object.keys(names).length) updateChatsMeta((m) => { for (const [id, name] of Object.entries(names)) m[id] = { ...m[id], name }; }).catch(() => null);
   }
 
   async loadChats(cx) {
@@ -267,7 +267,7 @@ export default class Chats extends View {
         names[file.id] = text.length > 60 ? `${text.slice(0, 57)}…` : text;
         changed = true;
       }
-      if (changed) meta = await updateChatsMeta((m) => { for (const [id, name] of Object.entries(names)) m[id] = { ...(m[id] ?? {}), name }; });
+      if (changed) meta = await updateChatsMeta((m) => { for (const [id, name] of Object.entries(names)) m[id] = { ...m[id], name }; });
       for (const [id, spaceId] of Object.entries(map("chats.space"))) {
         const name = meta[id]?.name;
         const space = spaces().find((sp) => sp.id === spaceId);
@@ -285,7 +285,7 @@ export default class Chats extends View {
           m.updatedAt = sess.updated ?? m.updatedAt;
           if (sess.title && (!m.name || m.name === "New chat")) named[sess.id] = sess.title.length > 60 ? `${sess.title.slice(0, 57)}…` : sess.title;
         }
-        if (Object.keys(named).length) meta = await updateChatsMeta((all) => { for (const [id, name] of Object.entries(named)) all[id] = { ...(all[id] ?? {}), name }; });
+        if (Object.keys(named).length) meta = await updateChatsMeta((all) => { for (const [id, name] of Object.entries(named)) all[id] = { ...all[id], name }; });
         for (const [id, spaceId] of Object.entries(map("chats.space"))) {
           const space = spaces().find((sp) => sp.id === spaceId);
           if (named[id] && space?.name === "New chat") run("space.rename", { id: spaceId, name: named[id] });

@@ -16,8 +16,8 @@ const agentInUse = () => {
   if (chosen && chosen !== "auto" && found[chosen]) return chosen;
   return AGENT_IDS.find((id) => found[id]) ?? "claude";
 };
-const conf = () => ({ ...DEFAULTS, ...(shared("firehouse.settings") ?? {}) });
-const setConf = (change) => setShared("firehouse.settings", { ...(shared("firehouse.settings") ?? {}), ...change });
+const conf = () => ({ ...DEFAULTS, ...shared("firehouse.settings") });
+const setConf = (change) => setShared("firehouse.settings", { ...shared("firehouse.settings"), ...change });
 // A newer Firehouse release, from the keys the sessions mod saves.
 function newerVersion(a, b) {
   const pa = String(a).split(".").map(Number);

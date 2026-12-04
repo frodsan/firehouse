@@ -881,11 +881,11 @@ export default class Reviews extends View {
     this.expand ??= {};
     this.fileText ??= {};
     const apply = () => {
-      const all = { ...(this.expand[key] ?? {}) };
+      const all = { ...this.expand[key] };
       // gap "*": every hidden range of the file, for Expand all in the file header.
       const gaps = gap === "*" ? this.patchLines(file).filter((l) => l.startsWith(GAP)).map((l) => l.slice(GAP.length).split("|")[0]) : [gap];
       for (const id of gaps) {
-        const g = { down: 0, up: 0, ...(all[id] ?? {}) };
+        const g = { down: 0, up: 0, ...all[id] };
         if (how === "all") { g.down = 1e9; g.up = 1e9; } else g[how] += 20;
         all[id] = g;
       }
@@ -1498,7 +1498,10 @@ export default class Reviews extends View {
     };
     if (kind === "bold") wrap("**", "**");
     else if (kind === "italic") wrap("_", "_");
-    else if (kind === "code") picked.includes("\n") ? wrap("```\n", "\n```") : wrap("`", "`");
+    else if (kind === "code") {
+      if (picked.includes("\n")) wrap("```\n", "\n```");
+      else wrap("`", "`");
+    }
     else if (kind === "link") {
       const text = `[${picked}](url)`;
       put(start, end, text, picked ? text.length - 4 : 1, picked ? text.length - 1 : 1);
@@ -1521,7 +1524,7 @@ export default class Reviews extends View {
       ["bold", "Bold"], ["italic", "Italic"], ["quote", "Quote"], ["code", "Code"], ["link", "Link"], null,
       ["list", "Unordered list"], ["numbered", "Numbered list"], ["task", "Task list"],
     ];
-    return h_flex().gap(1).items_center().children(tools.map((tool, i) => !tool
+    return h_flex().gap(1).items_center().children(tools.map((tool) => !tool
       ? div().w(1).h(14).mx(4).bg(t.border)
       : div().id(`${key}-fmt-${tool[0]}`).p(4).rounded(5).cursor_pointer().text_color(t.dim).hover((st) => st.bg(t.hover).text_color(t.foreground))
         .tooltip(tool[1]).on_click((_e, cx) => { this.format(state, tool[0], suggestion); cx.notify(); })
@@ -1812,7 +1815,7 @@ export default class Reviews extends View {
       .when(open && list.length > 0, (el) => el.child(v_flex().children(list.map(row))));
   }
 
-  tabs(t, pr, cx) {
+  tabs(t, pr, _cx) {
     const tab = (id, text, count = null, icon = null) => {
       const on = (this.tab ?? "description") === id;
       return div().id(`tab-${id}`).px(2).pb(8).text_size(13).cursor_pointer().border_b_2()
@@ -1859,7 +1862,7 @@ export default class Reviews extends View {
     const layout = conf().reviewsDiffLayout ?? "split";
     const option = (id, label) => div().id(`layout-${id}`).px(10).py(4).rounded(6).text_size(12).cursor_pointer()
       .when(layout === id, (el) => el.bg(t.raised).text_color(t.foreground)).when(layout !== id, (el) => el.text_color(t.dim).hover((st) => st.text_color(t.foreground)))
-      .on_click((_e, cx) => { setShared("firehouse.settings", { ...(shared("firehouse.settings") ?? {}), reviewsDiffLayout: id }); cx.notify(); })
+      .on_click((_e, cx) => { setShared("firehouse.settings", { ...shared("firehouse.settings"), reviewsDiffLayout: id }); cx.notify(); })
       .child(label);
     return h_flex().p(2).gap(2).rounded(8).border_1().border_color(t.border).child(option("unified", "Unified")).child(option("split", "Split"));
   }

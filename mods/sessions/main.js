@@ -27,7 +27,7 @@ const reviewsWaiting = () => {
 function snoozeStore(menu, until) {
   const all = { ...map(menu.store) };
   delete all[menu.id];
-  if (until) all[menu.id] = { ...(menu.extra ?? {}), until };
+  if (until) all[menu.id] = { ...menu.extra, until };
   setShared(menu.store, all);
 }
 
@@ -44,18 +44,18 @@ const OFFER_WAIT_MS = 3 * 60000;
 // pr.autoFixWhy: { [space id]: { state: "watching" | "waiting" | "fixing", text, at } }.
 // pr.autoFixRounds: { [space id]: the last 5 rounds, newest first: { at, what, result?, done? } }.
 function setFixWhy(id, state, text) {
-  const all = { ...(shared("pr.autoFixWhy") ?? {}) };
+  const all = { ...shared("pr.autoFixWhy") };
   if (all[id]?.state === state && all[id]?.text === text) { all[id] = { ...all[id], at: Date.now() }; }
   else all[id] = { state, text, at: Date.now() };
   setShared("pr.autoFixWhy", all);
 }
 function addFixRound(id, what) {
-  const all = { ...(shared("pr.autoFixRounds") ?? {}) };
+  const all = { ...shared("pr.autoFixRounds") };
   all[id] = [{ at: Date.now(), what }, ...(all[id] ?? [])].slice(0, 5);
   setShared("pr.autoFixRounds", all);
 }
 function endFixRound(id, result, needsYou) {
-  const all = { ...(shared("pr.autoFixRounds") ?? {}) };
+  const all = { ...shared("pr.autoFixRounds") };
   const [last, ...rest] = all[id] ?? [];
   if (!last || last.done) return;
   all[id] = [{ ...last, result, done: Date.now(), needsYou: Boolean(needsYou) }, ...rest];
@@ -132,7 +132,7 @@ async function autoFixState(cwd, on) {
       if (!origin) return [];
       const reactions = (first.reactions?.nodes ?? []).filter((x) => x.user?.login === me).map((x) => x.content);
       if (reactions.includes("THUMBS_DOWN") || reactions.includes("CONFUSED")) return [];
-      const reply = [...all.slice(1)].reverse().find((c) => c.author?.login === me && !AGENT_REPLY.test(c.body ?? "")) ?? null;
+      const reply = all.slice(1).reverse().find((c) => c.author?.login === me && !AGENT_REPLY.test(c.body ?? "")) ?? null;
       const last = all[all.length - 1];
       if (origin !== "author" && last.author?.login === me && (!reply || last.id !== reply.id)) return [];
       const signal = origin === "author" ? "the author's own comment" : reply ? `the author's reply: ${reply.body.replace(/\s+/g, " ").slice(0, 300)}` : reactions.includes("THUMBS_UP") ? "the author's 👍" : null;
@@ -689,12 +689,6 @@ function age(iso) {
   return d < 3600 ? `${Math.max(1, Math.round(d / 60))}m` : d < 86400 ? `${Math.round(d / 3600)}h` : d < 86400 * 60 ? `${Math.round(d / 86400)}d` : `${Math.round(d / 86400 / 30)}mo`;
 }
 
-function clock(until) {
-  const d = new Date(until);
-  const time = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-  return d.toDateString() === new Date().toDateString() ? time : `${d.toLocaleDateString([], { weekday: "short" })} ${time}`;
-}
-
 export function snoozed(id, now = Date.now()) {
   return Boolean(map("focus.untilReview")[id]) || Boolean(map("focus.untilQueue")[id]) || Boolean(map("focus.untilNeeded")[id]) || (map("focus.snoozed")[id] ?? 0) > now;
 }
@@ -781,7 +775,7 @@ async function setSounds(enabled) {
   const text = await readTextFile(path);
   const settings = text ? JSON.parse(text) : {};
   if ((settings.sounds?.enabled ?? true) === enabled) return;
-  settings.sounds = { ...(settings.sounds ?? {}), enabled };
+  settings.sounds = { ...settings.sounds, enabled };
   await writeTextFile(path, `${JSON.stringify(settings, null, 2)}\n`, text);
 }
 
@@ -1342,7 +1336,7 @@ export default class Sessions extends View {
       if (!space) return;
       const config = map("pr.autoFix")[space.id];
       if (config) {
-        const { paused, ...rest } = config;
+        const { paused: _paused, ...rest } = config;
         const handled = (rest.handled ?? []).filter((key) => key.startsWith("dislike:"));
         setShared("pr.autoFix", { ...map("pr.autoFix"), [space.id]: { ...rest, handled, rounds: 0 } });
         const status = { ...map("pr.autoFixStatus") };
@@ -1431,7 +1425,7 @@ export default class Sessions extends View {
         run("terminal.open", { argv: [shell?.stdout.trim() || "/bin/zsh", "-ilc", TOOLS[command].script], folder, place: "right" });
         for (let i = 0; i < 20; i++) {
           const added = panes().find((p) => p.tab === tab && !before.has(p.pane));
-          if (added) { setShared("tools.panes", { ...(shared("tools.panes") ?? {}), [key]: added.pane }); break; }
+          if (added) { setShared("tools.panes", { ...shared("tools.panes"), [key]: added.pane }); break; }
           await new Promise((resolve) => cx.timer.after(100, resolve));
         }
       });
@@ -1643,7 +1637,7 @@ export default class Sessions extends View {
           if (!config.round || map("pr.autoFixStatus")[id]) setFixWhy(id, "waiting", space.status === "working" ? "The agent is busy. Auto-fix runs when it is idle." : "The session waits for you, so auto-fix waits too.");
           continue;
         }
-        if (config.kick) { const { kick, ...rest } = map("pr.autoFix")[id] ?? {}; setShared("pr.autoFix", { ...map("pr.autoFix"), [id]: rest }); }
+        if (config.kick) { const { kick: _kick, ...rest } = map("pr.autoFix")[id] ?? {}; setShared("pr.autoFix", { ...map("pr.autoFix"), [id]: rest }); }
         // You look at the session only while it is selected and Herdr is the app in front. Then auto-fix waits,
         // so a round does not land in the middle of your message, but at most OFFER_WAIT_MS.
         this.offerSince ??= {};
@@ -2282,7 +2276,7 @@ export default class Sessions extends View {
     ];
   }
 
-  render(cx) {
+  render(_cx) {
     if (props()?.pr) return this.panel.render();
     if (props()?.brand) return this.renderBrand();
     if (props()?.bar) return renderBar(this, isSideSpace(spaces().find((s) => s.active) ?? {}) || sidebarList() !== "sessions");
@@ -2350,7 +2344,6 @@ export default class Sessions extends View {
 
   renderHeader() {
     const t = theme();
-    const focus = Boolean(shared("focus.on"));
     // Sessions, Chats and Reviews are tabs: one of them is always the highlighted one. Focus mode is a filter on Sessions.
     const onList = !this.chatsMode && !this.reviewsMode && this.activeView() === "work";
     const tab = (id, icon, on, tooltip, onClick) => div().id(id).p(5).rounded(6).text_color(on ? t.accent : t.dim).when(on, (el) => el.bg(t.raised))
@@ -2506,7 +2499,7 @@ export default class Sessions extends View {
         .child(svg("mods/workspace-chrome/x.svg").size(11))))];
   }
 
-  initSnooze(cx) {
+  initSnooze(_cx) {
     this.customOpen = false;
     this.snoozeInput = InputState.new({ value: "", placeholder: "e.g. 2h or fri 10:00" });
     this.snoozeInput.on("change", (_e, cx) => cx.notify());
@@ -2759,7 +2752,7 @@ export default class Sessions extends View {
         .child(row("Mode", modes.map(([value, label]) => choice(`mode-${value}`, label, c.mode === value, () => { c.mode = value; })))))
       .when(Boolean(c.launched?.length), (el) => el.child(v_flex().gap(2).flex_none()
         .child(div().text_size(11.5).text_color(t.dim).child(`Started ${c.launched.length} in the background`))
-        .children(c.launched.slice(-4).map((l, i) => h_flex().gap(6).text_size(11.5).text_color(t.muted)
+        .children(c.launched.slice(-4).map((l) => h_flex().gap(6).text_size(11.5).text_color(t.muted)
           .child(svg(ICON("check")).size(11).flex_none().text_color(l.state.startsWith("failed") ? t.blocked : l.state.startsWith("naming") ? t.dim : t.done))
           .child(div().flex_1().min_w(0).truncate().child(l.name))
           .child(div().flex_none().text_color(t.dim).child(l.state))))))
@@ -2877,7 +2870,6 @@ export default class Sessions extends View {
 
   renderWelcome() {
     const t = theme();
-    const c = conf();
     const close = () => closeOverlay(props().overlay);
     const heading = (text) => div().text_size(11).font_semibold().text_color(t.muted).child(text.toUpperCase());
     const card = (...rows) => v_flex().gap(12).p(14).rounded(10).border_1().border_color(t.border).bg(t.background).children(rows);
