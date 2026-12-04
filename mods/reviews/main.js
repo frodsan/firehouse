@@ -248,7 +248,7 @@ export default class Reviews extends View {
       this.me = {};
       this.toggled = new Set();
       this.newComment = TextareaState.new({ placeholder: "Leave a comment", rows: 3 });
-      this.fileSearch = InputState.new({ placeholder: "Filter files by path" });
+      this.fileSearch = InputState.new({ placeholder: "Filter files…" });
       this.fileSearch.on("change", (_e, cx) => cx.notify());
       this.newComment.on("change", (_e, cx) => cx.notify());
       this.reviewBody = TextareaState.new({ placeholder: "Leave a comment", rows: 4 });
