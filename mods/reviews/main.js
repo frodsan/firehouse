@@ -49,6 +49,9 @@ const COMMENTS_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
 const SNOOZED = "reviews.snoozed";
 const settledMs = () => (conf().reviewsKeepDays ?? 1) * DAY_MS;
 const items = () => shared("reviews.list")?.items ?? [];
+// One assigned to you that you approved stays in Assigned to you, but no longer waits for you.
+const approvedByMe = (pr) => pr.reviews?.some((v) => v.author === shared("reviews.list")?.me && v.state === "APPROVED") ?? false;
+const waitsForYou = (pr) => !pr.assigned || !approvedByMe(pr);
 const settledReviews = () => shared("reviews.settled") ?? {};
 const snoozedUntil = (pr) => {
   const entry = (shared(SNOOZED) ?? {})[pr.url];
@@ -251,7 +254,7 @@ function linkRefs(markdown, repo) {
 // After the review of `url`, the next one to show: the one after it, or the first when it was last.
 function nextWaiting(url) {
   const settled = settledReviews();
-  const listed = items().filter((pr) => !settled[pr.url] && !isSnoozed(pr) && (!pr.isDraft || pr.assigned));
+  const listed = items().filter((pr) => !settled[pr.url] && !isSnoozed(pr) && (!pr.isDraft || pr.assigned) && waitsForYou(pr));
   const waiting = [...listed, ...inProgress().filter((p) => p.replied && !listed.some((pr) => pr.url === p.url))];
   // Assigned to you comes first, as in the list.
   const ordered = waiting.map((pr, i) => ({ pr, i })).sort((a, b) => Number(Boolean(b.pr.assigned)) - Number(Boolean(a.pr.assigned)) || base(a.pr.repo).localeCompare(base(b.pr.repo), undefined, { sensitivity: "base" }) || a.i - b.i).map((e) => e.pr);
@@ -608,7 +611,7 @@ export default class Reviews extends View {
       const entry = watchEntry(pr.url);
       if (entry?.state) return watchStatus(entry);
       if (entry) return "Checking…";
-      return pr.reviews?.some((v) => v.author === data?.me && v.state === "APPROVED") ? "Approved by you" : null;
+      return approvedByMe(pr) ? "Approved by you" : null;
     };
     const row = (pr, grouped = false) => {
       const key = `review-${pr.url}`;
@@ -654,14 +657,14 @@ export default class Reviews extends View {
     };
     return v_flex().size_full().min_h(0).bg(t.chrome).text_color(t.foreground)
       .child(h_flex().flex_none().px(14).pt(4).pb(2).gap(8).items_center()
-        .child(div().flex_1().text_size(12.5).font_medium().child(data ? `Reviews · ${waiting.length + assigned.length}` : "Reviews"))
+        .child(div().flex_1().text_size(12.5).font_medium().child(data ? `Reviews · ${waiting.length + assigned.filter(waitsForYou).length}` : "Reviews"))
         .child(div().id("reviews-refresh").p(4).rounded(6).text_color(t.dim).cursor_pointer().hover((st) => st.bg(t.hover).text_color(t.foreground)).tooltip(refreshing ? "Refreshing…" : "Refresh")
           .on_click((_e, cx) => { if (!refreshing) { setShared("reviews.refresh", Date.now()); cx.notify(); } })
           .child(refreshing ? svg(SICON("spinner")).size(12).spin(900) : svg(ICON("refresh")).size(12))))
       .when(Boolean(data?.error), (el) => el.child(div().flex_none().px(14).pb(4).text_size(11).text_color(t.blocked).child(data?.error ?? "")))
       .child(v_flex().id("reviews-list").flex_1().min_h(0).px(8).pb(14).gap(2).overflow_y_scrollbar()
         .when(!data, (el) => el.child(div().px(8).py(8).text_size(12.5).text_color(t.dim).child("Asking GitHub…")))
-        .when(Boolean(data) && waiting.length + assigned.length === 0, (el) => el.child(v_flex().px(8).py(8).gap(2)
+        .when(Boolean(data) && waiting.length + assigned.filter(waitsForYou).length === 0, (el) => el.child(v_flex().px(8).py(8).gap(2)
           .child(h_flex().gap(6).items_center().text_size(12.5).text_color(t.muted).child(svg(SICON("check")).size(12).text_color(t.done)).child("All caught up"))
           .child(div().pl(18).text_size(11.5).text_color(t.dim).child(`Checked ${ago(new Date(data.at).toISOString())} ago · every ${Math.round(refreshMs() / 60000)} min`))))
         .children(this.folded("assigned", ICON("user"), "Assigned to you", assigned.map((pr) => row(pr)), t, true))
