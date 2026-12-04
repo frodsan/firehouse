@@ -13,6 +13,10 @@ Read ~/.config/herdr-app/AGENTS.md, then add this layout from its latest release
 - Sessions and chats can run opencode as well as Claude Code. "Coding agent" in Firehouse settings picks the default, and the New session dialog can pick the other one for one session. Auto-fix and the PR panel work with both.
 - An opencode session can pick its model and effort in the New session dialog.
 
+### Bug fixes
+
+- Fix: ⌘↵ in the New session box no longer adds a new line to your message.
+
 ## 0.10.0 · 2026-12-04
 
 ### New features

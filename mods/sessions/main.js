@@ -2524,8 +2524,21 @@ export default class Sessions extends View {
     cx.spawn(async (cx) => { this.claudeDefaults = await claudeDefaults(); cx.notify(); });
     this.message = TextareaState.new({ placeholder: conf().composerPlaceholder || "What fire are we putting out first?", rows: 7, value: p.text ?? "" });
     this.message.on("change", (_e, cx) => cx.notify());
-    // The textarea takes ⌘↵ before the dialog's key handler sees it, and reports it as a secondary submit.
-    this.message.on("submit", (e, cx) => { if (e?.secondary) this.startSession(cx); });
+    // The textarea takes ⌘↵ before the dialog's key handler sees it: it adds a new line, as for Enter, then reports a
+    // secondary submit. That new line is not part of the message, so it goes, now or right after the textarea adds it.
+    this.message.on("submit", (e, cx) => {
+      if (!e?.secondary) return;
+      const dropNewline = () => {
+        const v = this.message.value();
+        const r = this.message.selected_range?.();
+        if (!r || r.start !== r.end || v[r.start - 1] !== "\n") return false;
+        this.message.set_selected_range({ start: r.start - 1, end: r.start });
+        this.message.replace("");
+        return true;
+      };
+      if (!dropNewline()) cx.timer.after(0, () => { dropNewline(); cx.notify(); });
+      this.startSession(cx);
+    });
     if (!composerKeysBound) {
       composerKeysBound = true;
       cx.bind_keys([
