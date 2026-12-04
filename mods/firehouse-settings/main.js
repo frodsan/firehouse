@@ -206,21 +206,24 @@ export default class Settings extends View {
         // that writes branch names and chat titles, for the agent in use.
         .child(group("Coding agent",
           // The agent in use shows as picked: the one chosen, or else the first installed one. Only installed agents show.
-          row("Agent", "The agent that new sessions and chats start.",
+          row("Default agent", "The agent that new sessions and chats start.",
             h_flex().gap(4).flex_wrap().children(AGENT_IDS.filter((id) => !agents().at || agents()[id]).map((id) => choice(`codingAgent-${id}`, AGENT_NAMES[id], agentInUse() === id, () => setConf({ codingAgent: id }))))),
+          // A divider, then the text generation rows: the model and effort that write branch names and chat titles.
+          div().h(1).bg(t.border),
+          div().text_size(12).font_semibold().text_color(t.muted).child("Text generation"),
           ...(agentInUse() === "opencode"
             ? (() => {
                 const models = agents().opencodeModels ?? [];
                 const auto = models.find((m) => m.ref === agents().opencodeQuick);
                 const current = models.find((m) => m.ref === (c.opencodeQuickModel || agents().opencodeQuick));
                 return [
-                  row("Model for names", "opencode writes branch names for new sessions with this model.", chips("opencodeQuickModel", [[null, auto ? `${auto.name} (small)` : "Small model"], ...models.map((m) => [m.ref, m.name])])),
-                  ...((current?.efforts ?? []).length ? [row("Effort for names", "Default uses the model's own setting.", chips("opencodeQuickEffort", [[null, "Default"], ...current.efforts.map((v) => [v, EFFORT_NAMES[v] ?? v])]))] : []),
+                  row("Model", "opencode writes branch names for new sessions with this model.", chips("opencodeQuickModel", [[null, auto ? `${auto.name} (small)` : "Small model"], ...models.map((m) => [m.ref, m.name])])),
+                  ...((current?.efforts ?? []).length ? [row("Effort", "Default uses the model's own setting.", chips("opencodeQuickEffort", [[null, "Default"], ...current.efforts.map((v) => [v, EFFORT_NAMES[v] ?? v])]))] : []),
                 ];
               })()
             : [
-                row("Model for names", "Claude Code writes branch names for new sessions and titles for chats with this model.", chips("quickModel", [["haiku", "Haiku"], ["sonnet", "Sonnet"], ["opus", "Opus"], ["fable", "Fable"]])),
-                row("Effort for names", "Default uses your Claude setting.", chips("quickEffort", [[null, "Default"], ["low", "Low"], ["medium", "Medium"], ["high", "High"], ["xhigh", "Extra high"], ["max", "Max"]])),
+                row("Model", "Claude Code writes branch names for new sessions and titles for chats with this model.", chips("quickModel", [["haiku", "Haiku"], ["sonnet", "Sonnet"], ["opus", "Opus"], ["fable", "Fable"]])),
+                row("Effort", "Default uses your Claude setting.", chips("quickEffort", [[null, "Default"], ["low", "Low"], ["medium", "Medium"], ["high", "High"], ["xhigh", "Extra high"], ["max", "Max"]])),
               ])))
         .child(group("New sessions",
           row("Branch prefix", "New worktree branches start with this, e.g. me/fix-login-1a2b. To run a command in each new worktree, add a post-start hook to Worktrunk's config.", input(this.branchPrefix)),
@@ -234,7 +237,7 @@ export default class Settings extends View {
           row("Start queuing at", "Herdr adds approved, green pull requests to the merge queue only during these hours, in your local time. Outside them, they wait.", chips("mergeFromHour", [6, 7, 8, 9, 10].map((h) => [h, `${h}:00`]))),
           row("Stop queuing at", "Pull requests already in the queue still merge after this time. In repos without a merge queue, Firehouse merges them itself, also only in these hours.", chips("mergeToHour", [15, 16, 17, 18, 19, 20].map((h) => [h, `${h}:00`])))))
         .child(group("Sessions",
-          row("Working group", "On: a session leaves its place in the list while the agent works, and waits in the folded "Working" group, so you move on to another task. It comes back when the agent is done. Off: it stays where it is.", onOff("focusWorking"))))
+          row("Working group", "On: a session leaves its place in the list while the agent works, and waits in the folded \"Working\" group, so you move on to another task. It comes back when the agent is done. Off: it stays where it is.", onOff("focusWorking"))))
         .child(group("Focus mode",
           row("Mute sounds", "When on, blocked sessions you can see still make a sound.", onOff("focusMute"))))
         .child(group("Snooze",
