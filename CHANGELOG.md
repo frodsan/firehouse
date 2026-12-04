@@ -6,6 +6,12 @@ To update to the latest release, paste this into Claude Code:
 Read ~/.config/herdr-app/AGENTS.md, then add this layout from its latest release: https://github.com/frodsan/firehouse/releases/latest
 ```
 
+## Unreleased
+
+### Bug fixes
+
+- Fix: "Remove all" in archived chats asks in a dialog that fits its text.
+
 ## 0.12.0 · 2026-12-04
 
 ### Enhancements

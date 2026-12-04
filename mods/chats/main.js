@@ -19,6 +19,18 @@ import {
 } from "herdr";
 
 import { AGENTS, defaultAgent, isAgentPane, quickAsk } from "./agents.js";
+import {
+  DAY,
+  chatTitle,
+  newUuid,
+  durationLabel,
+  ago,
+  cut,
+  userMessageText,
+  plainText,
+  titleFromAnswer,
+  confirmHeight,
+} from "./utils.js";
 
 // A chat runs the agent it started with, saved as agent in chats.json. A chat without one is a Claude Code one.
 const chatAgent = (meta) => AGENTS[meta?.agent] ?? AGENTS.claude;
@@ -29,19 +41,6 @@ const CHATS_META = () => `${CHATS_DIR()}/chats.json`;
 const CHATS_PROJECT = () => `${home()}/.claude/projects/${CHATS_CWD().replace(/[^A-Za-z0-9]/g, "-")}`;
 const map = (key) => shared(key) ?? {};
 const isChatSpace = (s) => s.folder === CHATS_CWD() || Object.values(map("chats.space")).includes(s.id);
-// The pane title, without the agent's own part: Claude Code's leading mark, or opencode's "OC | ".
-const chatTitle = (title) => {
-  const t = (title ?? "")
-    .replace(/^OC \| /, "")
-    .replace(/^[^\p{L}\p{N}]+/u, "")
-    .trim();
-  return t && !/^(claude( code)?|opencode)$/i.test(t) ? t : null;
-};
-const newUuid = () =>
-  "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
-    const r = Math.floor(Math.random() * 16);
-    return (c === "x" ? r : (r & 3) | 8).toString(16);
-  });
 
 async function updateChatsMeta(change) {
   const raw = await readTextFile(CHATS_META()).catch(() => null);
@@ -56,26 +55,12 @@ function claudePane(s, ps) {
   return ps.find((p) => tabs.has(p.tab) && p.terminal && isAgentPane(p));
 }
 
-const DAY = 86400000;
 const quickFlags = () => {
   const c = { quickModel: "haiku", quickEffort: "low", ...shared("firehouse.settings") };
   return ["--model", c.quickModel, ...(c.quickEffort ? ["--effort", c.quickEffort] : [])];
 };
 const keepDays = () => (shared("firehouse.settings") ?? {}).archivedDays ?? 7;
-const keepLabel = () => {
-  let left = Math.round(keepDays() * 1440);
-  const parts = [];
-  for (const [unit, size] of [
-    ["day", 1440],
-    ["hour", 60],
-    ["minute", 1],
-  ]) {
-    const n = Math.floor(left / size);
-    if (n) parts.push(n + " " + unit + (n === 1 ? "" : "s"));
-    left -= n * size;
-  }
-  return parts.join(" ") || "1 minute";
-};
+const keepLabel = () => durationLabel(keepDays());
 const claudeRunning = (p) => isAgentPane(p) || p.status != null;
 
 async function trashChat(id) {
@@ -206,15 +191,7 @@ export default class Chats extends View {
           `${CHATS_PROJECT()}/${id}.jsonl`,
           '"type":"user"',
         ]).catch(() => null);
-        let text = "";
-        try {
-          const c = JSON.parse(first?.stdout ?? "").message?.content;
-          text = typeof c === "string" ? c : (c ?? []).map((x) => x.text ?? "").join(" ");
-        } catch {}
-        text = text
-          .replace(/<[^>]+>[\s\S]*?<\/[^>]+>/g, "")
-          .replace(/\s+/g, " ")
-          .trim();
+        const text = plainText(userMessageText(first?.stdout));
         if (!text) continue;
         const answer = await quickAsk(
           AGENTS.claude,
@@ -222,12 +199,7 @@ export default class Chats extends View {
           quickFlags(),
           shellRun,
         );
-        const title = answer
-          .split("\n")
-          .map((l) => l.trim())
-          .find(Boolean)
-          ?.replace(/^["'“]+|["'”.]+$/g, "")
-          .slice(0, 60);
+        const title = titleFromAnswer(answer);
         if (!title) continue;
         await updateChatsMeta((all) => {
           all[id] = { ...all[id], name: title, titled: true };
@@ -385,17 +357,11 @@ export default class Chats extends View {
             path,
             '"type":"user"',
           ]).catch(() => null);
-          try {
-            const c = JSON.parse(first?.stdout ?? "").message?.content;
-            text = typeof c === "string" ? c : (c ?? []).map((x) => x.text ?? "").join(" ");
-          } catch {}
+          text = userMessageText(first?.stdout);
         }
-        text = text
-          .replace(/<[^>]+>[\s\S]*?<\/[^>]+>/g, "")
-          .replace(/\s+/g, " ")
-          .trim();
+        text = plainText(text);
         if (!text) continue;
-        names[file.id] = text.length > 60 ? `${text.slice(0, 57)}…` : text;
+        names[file.id] = cut(text);
         changed = true;
       }
       if (changed)
@@ -421,8 +387,7 @@ export default class Chats extends View {
           const m = meta[sess.id];
           if (!m || m.agent !== "opencode") continue;
           m.updatedAt = sess.updated ?? m.updatedAt;
-          if (sess.title && (!m.name || m.name === "New chat"))
-            named[sess.id] = sess.title.length > 60 ? `${sess.title.slice(0, 57)}…` : sess.title;
+          if (sess.title && (!m.name || m.name === "New chat")) named[sess.id] = cut(sess.title);
         }
         if (Object.keys(named).length)
           meta = await updateChatsMeta((all) => {
@@ -482,12 +447,11 @@ export default class Chats extends View {
   confirmRemove(chat) {
     setShared("chats.removing", chat.id);
     const detail = `Herdr closes “${chat.name}” and deletes its conversation. A Claude Code conversation goes to the Trash.`;
-    // The confirm dialog has a fixed height, so it grows with the text: 180px holds 3 lines of about 52 characters.
     openOverlay({
       mod: "confirm",
       kind: "dialog",
       width: 420,
-      height: 114 + 22 * Math.max(3, Math.ceil(detail.length / 52)),
+      height: confirmHeight(detail),
       props: {
         title: "Remove chat?",
         detail,
@@ -540,12 +504,6 @@ export default class Chats extends View {
     const archived = chats.filter((c) => c.archivedAt).sort((a, b) => b.archivedAt - a.archivedAt);
     const live = map("chats.space");
     const activeId = spaces().find((sp) => sp.active)?.id;
-    const age = (at) => {
-      const minutes = Math.max(0, Math.round((Date.now() - at) / 60000));
-      if (minutes < 60) return `${minutes}m`;
-      const hours = Math.round(minutes / 60);
-      return hours < 48 ? `${hours}h` : `${Math.round(hours / 24)}d`;
-    };
     const row = (chat) => {
       const spaceId = live[chat.id];
       const space = spaces().find((sp) => sp.id === spaceId);
@@ -593,9 +551,9 @@ export default class Chats extends View {
                 .text_color(t.dim)
                 .child(
                   chat.archivedAt
-                    ? `archived ${age(chat.archivedAt)} ago`
+                    ? `archived ${ago(chat.archivedAt)} ago`
                     : chat.at
-                      ? `${age(chat.at)} ago`
+                      ? `${ago(chat.at)} ago`
                       : "not started",
                 ),
             ),
@@ -727,7 +685,7 @@ export default class Chats extends View {
                 mod: "confirm",
                 kind: "dialog",
                 width: 420,
-                height: 180,
+                height: confirmHeight(detail),
                 props: {
                   title: `Remove ${n} archived ${n === 1 ? "chat" : "chats"}?`,
                   detail,
