@@ -22,7 +22,7 @@ fragment listed on PullRequest {
   number title url isDraft createdAt updatedAt body additions deletions changedFiles headRefName baseRefName headRefOid reviewDecision
   author { login ... on User { name } }
   repository { nameWithOwner }
-  latestReviews(first: 20) { nodes { state author { __typename login } onBehalfOf(first: 5) { nodes { slug name } } } }
+  latestReviews(first: 20) { nodes { state author { __typename login } onBehalfOf(first: 5) { nodes { slug name } } } } latestOpinionatedReviews(first: 20) { nodes { state author { login } } }
   reviewRequests(first: 20) { nodes { asCodeOwner requestedReviewer { ... on User { login } ... on Bot { login } ... on Team { slug name } } } }
   commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
 }`;
@@ -32,7 +32,7 @@ const COMMENTS_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
     commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { nodes { __typename ... on CheckRun { name status conclusion detailsUrl startedAt completedAt checkSuite { workflowRun { workflow { name } } } } ... on StatusContext { context state targetUrl } } } } } } }
     reviews(states: PENDING, first: 1) { nodes { id comments { totalCount } } }
     suggestedReviewers { reviewer { login } }
-    latestReviews(first: 20) { nodes { state author { __typename login } onBehalfOf(first: 5) { nodes { slug name } } } }
+    latestReviews(first: 20) { nodes { state author { __typename login } onBehalfOf(first: 5) { nodes { slug name } } } } latestOpinionatedReviews(first: 20) { nodes { state author { login } } }
     reviewRequests(first: 20) { nodes { asCodeOwner requestedReviewer { ... on User { login } ... on Bot { login } ... on Team { slug name } } } }
     reviewThreads(first: 100) { nodes { id isResolved isOutdated path line diffSide comments(first: 50) { nodes { id url state author { __typename login } body createdAt reactionGroups { content viewerHasReacted reactors { totalCount } } } } } }
     timelineItems(last: 60, itemTypes: [PULL_REQUEST_REVIEW, ISSUE_COMMENT]) {
@@ -60,7 +60,8 @@ const snoozedUntil = (pr) => {
 const isSnoozed = (pr) => snoozedUntil(pr) > 0;
 const isBot = (author) => author?.__typename === "Bot";
 // The latest review of each person, and the open review requests, from a pull request node.
-const reviewsOf = (n) => (n?.latestReviews?.nodes ?? []).map((v) => ({ state: v.state, author: v.author?.login ?? "ghost", bot: isBot(v.author), teams: (v.onBehalfOf?.nodes ?? []).map((t) => ({ slug: t.slug, name: t.name })) }));
+// A comment after an approval does not undo it on GitHub, so an approval or change request wins over a later comment.
+const reviewsOf = (n) => (n?.latestReviews?.nodes ?? []).map((v) => ({ state: (n.latestOpinionatedReviews?.nodes ?? []).find((o) => o.author?.login === v.author?.login)?.state ?? v.state, author: v.author?.login ?? "ghost", bot: isBot(v.author), teams: (v.onBehalfOf?.nodes ?? []).map((t) => ({ slug: t.slug, name: t.name })) }));
 const requestsOf = (n) => (n?.reviewRequests?.nodes ?? []).map((q) => ({ name: q.requestedReviewer?.login ?? (q.requestedReviewer?.slug ? `team ${q.requestedReviewer.slug}` : null), owner: Boolean(q.asCodeOwner), team: q.requestedReviewer?.slug ? { slug: q.requestedReviewer.slug, name: q.requestedReviewer.name } : null })).filter((q) => q.name);
 // Watched PRs stay in a Watching section until they merge or close. Each entry is
 // { pr, at, state, merge, job, remove }. merge is null, "pending", "queue", "auto" or "disable".
