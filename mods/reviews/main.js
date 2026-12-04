@@ -50,8 +50,9 @@ const COMMENTS_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
 const SNOOZED = "reviews.snoozed";
 const settledMs = () => (conf().reviewsKeepDays ?? 1) * DAY_MS;
 const items = () => shared("reviews.list")?.items ?? [];
-// A bot's pull request is often for a person: its assignee. The list names that person, unless it is you.
-const openedFor = (pr) => (pr.authorBot ? (pr.assignees ?? []).find((login) => login !== shared("reviews.list")?.me && login !== pr.author) ?? null : null);
+// A pull request assigned to someone other than its author is for that person, as when a bot opens it for whoever
+// asked. The list names that person, unless it is you. Many bots run as user accounts, so this does not ask for one.
+const openedFor = (pr) => (pr.assignees ?? []).find((login) => login !== shared("reviews.list")?.me && login !== pr.author) ?? null;
 // One assigned to you that you approved stays in Assigned to you, but no longer waits for you.
 const approvedByMe = (pr) => pr.reviews?.some((v) => v.author === shared("reviews.list")?.me && v.state === "APPROVED") ?? false;
 const waitsForYou = (pr) => !pr.assigned || !approvedByMe(pr);
@@ -462,7 +463,7 @@ export default class Reviews extends View {
         // move on to Recently reviewed.
         const progress = Object.entries(settled).filter(([url, e]) => e.reason === "commented" && !open.has(url));
         if (progress.length) {
-          const fields = "state viewerLatestReview { state submittedAt } comments(last: 10) { nodes { author { login } createdAt } } reviewThreads(last: 50) { nodes { comments(last: 1) { nodes { author { login } createdAt } } } }";
+          const fields = "state assignees(first: 5) { nodes { login } } viewerLatestReview { state submittedAt } comments(last: 10) { nodes { author { login } createdAt } } reviewThreads(last: 50) { nodes { comments(last: 1) { nodes { author { login } createdAt } } } }";
           const query = `query { viewer { login } ${progress.map(([url], i) => `p${i}: resource(url: ${JSON.stringify(url)}) { ... on PullRequest { ${fields} } }`).join(" ")} }`;
           const g = await exec("gh", ["api", "graphql", "-f", `query=${query}`]).catch(() => null);
           const nodes = g?.code === 0 ? JSON.parse(g.stdout).data ?? {} : {};
@@ -470,6 +471,9 @@ export default class Reviews extends View {
           progress.forEach(([url, e], i) => {
             const node = nodes[`p${i}`];
             if (!node) return;
+            // Its assignees stay current, so the list can say who it is for.
+            const assignees = (node.assignees?.nodes ?? []).map((a) => a.login);
+            if (JSON.stringify(assignees) !== JSON.stringify(e.pr.assignees ?? [])) { e = { ...e, pr: { ...e.pr, assignees } }; settled[url] = e; }
             // For one you put back with Review again, only a review after that moment counts.
             const reviewedAt = Date.parse(node.viewerLatestReview?.submittedAt ?? "") || 0;
             const mine = !e.again || reviewedAt > e.at ? node.viewerLatestReview?.state : null;
@@ -763,7 +767,7 @@ export default class Reviews extends View {
         .when(Boolean(c.pending), (el) => el.child(div().px(6).rounded(8).bg(t.raised).text_color(t.working).child("Pending")))
         .when(Boolean(c.state) && c.state !== "COMMENTED", (el) => el.child(div().text_color(c.state === "APPROVED" ? t.done : c.state === "CHANGES_REQUESTED" ? t.blocked : t.dim).child((c.state ?? "").toLowerCase().replace(/_/g, " "))))
         .child(div().child(`${ago(c.at)} ago`)))
-      .child(this.editing?.id === c.id ? this.editBox(t) : div().text_size(12.5).child(TextView.markdown(`comment-${c.id}`, linkRefs(plainBody(c.body).slice(0, 8000), this.repo) || "_(empty)_").selectable(true)))
+      .child(this.editing?.id === c.id ? this.editBox(t) : div().text_size(12.5).child(plainBody(c.body) ? this.richText(`comment-${c.id}`, (c.body ?? "").slice(0, 8000), this.repo, t, plainBody) : TextView.markdown(`comment-${c.id}`, "_(empty)_")))
       .child(this.reactionsRow(t, c.id, c.reactions, th ? this.commentActions(t, c, (cx, quoted) => {
         if (!(this.draft?.kind === "reply" && this.draft.thread === th.id)) this.startDraft({ kind: "reply", thread: th.id }, cx);
         const current = this.draft.state.value().trim();
@@ -1268,6 +1272,40 @@ export default class Reviews extends View {
       setShared("reviews.refresh", Date.now());
       cx.notify();
     });
+  }
+
+  // Markdown with GitHub's collapsible blocks: each <details> becomes a row that opens and closes, with its
+  // <summary> as the label, as on github.com. The text view shows Markdown only, so the HTML would show flat.
+  // clean turns each piece of text into Markdown. Open blocks are kept per key, for the life of the view.
+  richText(key, raw, repo, t, clean) {
+    this.openDetails ??= new Set();
+    const parts = [];
+    const re = /<details[^>]*>([\s\S]*?)<\/details>/gi;
+    let last = 0;
+    let m;
+    while ((m = re.exec(raw))) {
+      parts.push({ text: raw.slice(last, m.index) });
+      const inner = m[1];
+      const summary = inner.match(/<summary[^>]*>([\s\S]*?)<\/summary>/i);
+      parts.push({ label: summary ? summary[1].replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim() : "Details", body: summary ? inner.replace(summary[0], "") : inner });
+      last = m.index + m[0].length;
+    }
+    parts.push({ text: raw.slice(last) });
+    if (parts.length === 1) return TextView.markdown(key, linkRefs(clean(raw), repo)).selectable(true);
+    return v_flex().gap(8).children(parts.map((part, i) => {
+      if (part.label == null) {
+        const text = clean(part.text);
+        return text ? TextView.markdown(`${key}-${i}`, linkRefs(text, repo)).selectable(true) : null;
+      }
+      const id = `${key}-details-${i}`;
+      const open = this.openDetails.has(id);
+      return v_flex().gap(6)
+        .child(h_flex().id(id).gap(6).items_center().cursor_pointer().text_color(t.foreground).hover((st) => st.text_color(t.accent))
+          .on_click((_e, cx) => { if (open) this.openDetails.delete(id); else this.openDetails.add(id); cx.notify(); })
+          .child(svg(ICON(open ? "chevron-down" : "chevron-right")).size(12).flex_none())
+          .child(div().font_semibold().child(part.label || "Details")))
+        .when(open, (el) => el.child(div().pl(18).child(TextView.markdown(`${id}-body`, linkRefs(clean(part.body) || "_(empty)_", repo)).selectable(true))));
+    }).filter(Boolean));
   }
 
   checkCount(pr) {
@@ -1938,6 +1976,7 @@ export default class Reviews extends View {
     if (!pr) return this.caughtUp(t);
     // The description as its author wrote it, every section included.
     const body = markdownOf(pr.body);
+    const rawBody = (pr.body ?? "").slice(0, 20000);
     this.repo = pr.repo;
     this.pr = pr;
     const details = this.load(pr, cx);
@@ -1966,7 +2005,7 @@ export default class Reviews extends View {
           .child(this.statusBar(t, pr, details, cx))
           .child(v_flex()
             .child(div().px(18).py(14).rounded(10).border_1().border_color(t.border).bg(t.surface).text_size(12.5).text_color(body ? t.foreground : t.dim)
-              .child(body ? TextView.markdown(`review-body-${pr.number}`, linkRefs(body.slice(0, 20000), pr.repo)).selectable(true) : "No description.")))
+              .child(body ? this.richText(`review-body-${pr.number}`, rawBody, pr.repo, t, markdownOf) : "No description.")))
           .child(this.activity(t, details))
         : this.filesSection(t, pr, details));
   }
