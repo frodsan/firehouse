@@ -12,6 +12,10 @@ Read ~/.config/herdr-app/AGENTS.md, then add this layout from its latest release
 
 - A review shows the pull request description as its author wrote it, with every section.
 
+### Bug fixes
+
+- Fix: "Mark as reviewed" on the open pull request moves on to the next one, as an approval does.
+
 ## 0.11.0 · 2026-12-04
 
 ### New features

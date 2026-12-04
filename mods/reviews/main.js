@@ -527,6 +527,12 @@ export default class Reviews extends View {
         const all = { ...settledReviews() };
         all[pr.url] = { ...all[pr.url], reason: "reviewed", again: false, replied: false, at: Date.now() };
         setShared("reviews.settled", all);
+        // As after an approval: the main view moves on to the next pull request that waits, or to All caught up.
+        if (shared("reviews.selected") === pr.url) {
+          const next = firstWaiting();
+          if (next) selectReview(next.url);
+          else setShared("reviews.selected", null);
+        }
       })))
       .child(div().my(4).h(1).bg(t.border))
       .child(item("github", "Open on GitHub", ICON("external-link"), () => exec("open", [pr.url])))
