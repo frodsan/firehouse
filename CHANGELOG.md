@@ -6,6 +6,12 @@ To update to the latest release, paste this into Claude Code:
 Read ~/.config/herdr-app/AGENTS.md, then add this layout from its latest release: https://github.com/frodsan/firehouse/releases/latest
 ```
 
+## Unreleased
+
+### Bug fixes
+
+- Fix: a reaction in a review shows at once, and posting or resolving no longer reloads the whole view.
+
 ## 0.9.0 · 2026-12-04
 
 ### New features

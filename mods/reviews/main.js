@@ -630,8 +630,11 @@ export default class Reviews extends View {
 
   load(pr, cx) {
     const key = `${pr.url}@${pr.headRefOid}`;
-    if (this.details[key]) return this.details[key];
-    this.details[key] = { loading: true };
+    const current = this.details[key];
+    if (current && !current.stale) return current;
+    // A reload keeps what is on screen until the new data is in, so the view does not flash Loading.
+    const previous = current?.stale ? current : null;
+    this.details[key] = previous ? { ...previous, stale: false } : { loading: true };
     cx.spawn(async (cx) => {
       try {
         const [owner, name] = pr.repo.split("/");
@@ -661,7 +664,7 @@ export default class Reviews extends View {
         });
         this.details[key] = { files: list, hasRules: rules.length > 0, activity, checks, threads, prId: viewed.id, pending: data?.reviews?.nodes?.[0] ? { id: data.reviews.nodes[0].id, count: data.reviews.nodes[0].comments?.totalCount ?? 0 } : null, loadedComments: Boolean(data) };
       } catch (error) {
-        this.details[key] = { error: String(error.message ?? error) };
+        this.details[key] = previous ? { ...previous, stale: false } : { error: String(error.message ?? error) };
       }
       cx.notify();
     });
@@ -1205,9 +1208,27 @@ export default class Reviews extends View {
     const pr = this.pr;
     if (!pr) return;
     const field = mine ? "removeReaction" : "addReaction";
+    // The reaction shows at once, without a reload. If GitHub refuses it, it goes back.
+    const flip = (adding) => {
+      const d = this.details?.[`${pr.url}@${pr.headRefOid}`];
+      const items = [...(d?.activity ?? []), ...(d?.threads ?? []).flatMap((th) => th.comments)].filter((item) => item.id === subjectId);
+      for (const item of items) {
+        const list = (item.reactions ??= []);
+        let g = list.find((x) => x.content === content);
+        if (!g) { g = { content, count: 0, mine: false }; list.push(g); }
+        if (g.mine === adding) continue;
+        g.mine = adding;
+        g.count = Math.max(0, g.count + (adding ? 1 : -1));
+      }
+    };
+    flip(!mine);
+    cx.notify();
     cx.spawn(async (cx) => {
-      await exec("gh", ["api", "graphql", "-f", `query=mutation($s: ID!, $c: ReactionContent!) { ${field}(input: { subjectId: $s, content: $c }) { reaction { content } } }`, "-f", `s=${subjectId}`, "-f", `c=${content}`]).catch(() => null);
-      this.reload(pr);
+      const r = await exec("gh", ["api", "graphql", "-f", `query=mutation($s: ID!, $c: ReactionContent!) { ${field}(input: { subjectId: $s, content: $c }) { reaction { content } } }`, "-f", `s=${subjectId}`, "-f", `c=${content}`]).catch(() => null);
+      if (r?.code !== 0 || /"errors"/.test(r?.stdout ?? "")) {
+        flip(mine);
+        notify({ title: "Could not change the reaction", body: (r?.stderr ?? "").trim().split("\n").pop() || "GitHub refused it.", level: "error" });
+      }
       cx.notify();
     });
   }
@@ -1227,7 +1248,10 @@ export default class Reviews extends View {
   }
 
   reload(pr) {
-    delete this.details[`${pr.url}@${pr.headRefOid}`];
+    const key = `${pr.url}@${pr.headRefOid}`;
+    const current = this.details[key];
+    if (current && !current.loading && !current.error) this.details[key] = { ...current, stale: true };
+    else delete this.details[key];
     setShared("reviews.refresh", Date.now());
   }
 
