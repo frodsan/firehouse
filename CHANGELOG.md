@@ -14,6 +14,10 @@ Read ~/.config/herdr-app/AGENTS.md, then add this layout from its latest release
 - Reviews has an "Assigned to you" group at the top, with the pull requests assigned to you that you did not open, drafts too.
 - A pull request assigned to you has "Merge when ready" without pinning it first. On a draft, it marks it ready for review first.
 
+### Enhancements
+
+- In a review, the buttons sit next to the author line, so a long title has the whole width.
+
 ### Bug fixes
 
 - Fix: a reaction in a review shows at once. Posting, resolving or a new commit no longer reloads the whole view.
