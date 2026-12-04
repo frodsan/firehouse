@@ -89,7 +89,7 @@ function mergeAction(pr) {
   const draft = pr.isDraft ? " It marks the draft ready for review first." : "";
   return { label: on ? "Stop merge when ready" : "Merge when ready", on,
     tip: on ? "Turn off merge when ready" : `Add it to the merge queue, or merge it in your merge hours, once it is approved and green.${draft}`,
-    run: () => { if (!entry) setWatched(pr, true); setMerge(pr.url, !on); } };
+    run: () => { if (!entry) { setWatched(pr, true); updateWatched(pr.url, { auto: true }); } setMerge(pr.url, !on); } };
 }
 const findPr = (url) => items().find((p) => p.url === url) ?? settledReviews()[url]?.pr ?? watched()[url]?.pr ?? null;
 // The first pull request the list shows as waiting, for when nothing is selected. Null when you are all caught up.
@@ -117,6 +117,17 @@ async function fetchWatched(urls) {
   return out;
 }
 
+// When merge hours start next: "8:00" later today, or "tomorrow at 8:00", or "Monday at 8:00" past a weekend.
+function nextMergeStart() {
+  const from = conf().mergeFromHour ?? 8;
+  const now = new Date();
+  const day = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  if (now.getHours() >= from) day.setDate(day.getDate() + 1);
+  while ((conf().mergeWeekdays ?? true) && (day.getDay() === 0 || day.getDay() === 6)) day.setDate(day.getDate() + 1);
+  const days = Math.round((day - new Date(now.getFullYear(), now.getMonth(), now.getDate())) / DAY_MS);
+  return days === 0 ? `${from}:00` : days === 1 ? `tomorrow at ${from}:00` : `${day.toLocaleDateString([], { weekday: "long" })} at ${from}:00`;
+}
+
 function watchStatus(entry) {
   const s = entry.state;
   if (!s) return "Checking…";
@@ -130,8 +141,8 @@ function watchStatus(entry) {
   if (s.reviewDecision === "REVIEW_REQUIRED") return "Needs another approval";
   if (s.checks === "PENDING" || s.checks === "EXPECTED") return "CI running";
   if (s.isDraft) return "Draft";
-  if (entry.merge === "queue" && !inMergeHours()) return `Ready, queues at ${conf().mergeFromHour ?? 8}:00`;
-  if (entry.merge === "direct" && !inMergeHours()) return `Ready, merges at ${conf().mergeFromHour ?? 8}:00`;
+  if (entry.merge === "queue" && !inMergeHours()) return `Ready, queues ${/^\d/.test(nextMergeStart()) ? "at " : ""}${nextMergeStart()}`;
+  if (entry.merge === "direct" && !inMergeHours()) return `Ready, merges ${/^\d/.test(nextMergeStart()) ? "at " : ""}${nextMergeStart()}`;
   return "Ready to merge";
 }
 
@@ -327,6 +338,12 @@ export default class Reviews extends View {
             setShared(WATCHED, Object.fromEntries(Object.entries(watched()).filter(([key]) => key !== url)));
             continue;
           }
+          // A pin made by Merge when ready on a pull request assigned to you goes away once it merges or closes.
+          if (s.state !== "OPEN" && entry.auto) {
+            setShared("reviews.settled", { ...settledReviews(), [url]: { pr: entry.pr, reason: s.state === "MERGED" ? "merged" : "closed", at: Date.now() } });
+            setShared(WATCHED, Object.fromEntries(Object.entries(watched()).filter(([key]) => key !== url)));
+            continue;
+          }
           // A pin stays until you unpin it, merged or not. Its row says Merged or Closed.
           if (s.state !== "OPEN") {
             if (entry.state?.state !== s.state) setShared(WATCHED, { ...watched(), [url]: { ...entry, state: s, job: null, pr: { ...entry.pr, title: s.title, state: s.state } } });
@@ -415,7 +432,8 @@ export default class Reviews extends View {
         // GitHub's search can lag: a pull request you just reviewed may still show as asking you. With no open
         // request for you and a review of yours, it counts as reviewed.
         const reviewedAlready = (pr) => Boolean(me) && !pr.requested.some((q) => q.name === me) && pr.reviews.some((v) => v.author === me);
-        const list = found.filter((pr) => !reviewedAlready(pr));
+        // One assigned to you stays listed after your review, until it merges, closes or you are unassigned.
+        const list = found.filter((pr) => pr.assigned || !reviewedAlready(pr));
         const open = new Set(list.map((pr) => pr.url));
         const fetchedAt = Date.now();
         const settled = { ...settledReviews() };
@@ -434,7 +452,7 @@ export default class Reviews extends View {
             settled[pr.url] = { pr, reason, at: fetchedAt };
           });
         }
-        for (const pr of found.filter(reviewedAlready)) {
+        for (const pr of found.filter((pr) => !pr.assigned && reviewedAlready(pr))) {
           if (settled[pr.url]) continue;
           const mine = pr.reviews.find((v) => v.author === me)?.state;
           settled[pr.url] = { pr, reason: mine === "APPROVED" ? "approved" : mine === "CHANGES_REQUESTED" ? "changes requested" : "commented", at: fetchedAt };
@@ -467,7 +485,7 @@ export default class Reviews extends View {
         const snoozed = shared(SNOOZED) ?? {};
         const kept = Object.fromEntries(Object.entries(snoozed).filter(([url, v]) => open.has(url) && v.until > fetchedAt));
         if (Object.keys(kept).length !== Object.keys(snoozed).length) setShared(SNOOZED, kept);
-        setShared("reviews.list", { items: list, at: fetchedAt, error: null });
+        setShared("reviews.list", { items: list, at: fetchedAt, error: null, me });
       } finally {
         this.reviewsLoading = false;
         cx.notify();
@@ -577,9 +595,20 @@ export default class Reviews extends View {
     const following = Object.values(watched()).filter((e) => !e.remove && !live.some((pr) => pr.url === e.pr.url)).sort((a, b) => a.at - b.at);
     const menu = (pr) => openOverlay({ mod: "reviews", kind: "popup", width: 240, height: watchEntry(pr.url) || mergeAction(pr) ? 229 : 201, props: { menu: { pr } } });
     const selected = shared("reviews.selected");
+    // Assigned to you: once pinned for Merge when ready, or approved by you, the row shows where it stands.
+    const statusColor = (status) => ["Conflicts", "CI failing", "Changes requested", "Left the merge queue"].includes(status) ? t.blocked
+      : ["Ready to merge", "In the merge queue", "Merged", "Approved by you"].includes(status) ? t.done : t.dim;
+    const assignedStatus = (pr) => {
+      if (!pr.assigned) return null;
+      const entry = watchEntry(pr.url);
+      if (entry?.state) return watchStatus(entry);
+      if (entry) return "Checking…";
+      return pr.reviews?.some((v) => v.author === data?.me && v.state === "APPROVED") ? "Approved by you" : null;
+    };
     const row = (pr, grouped = false) => {
       const key = `review-${pr.url}`;
       const on = pr.url === selected;
+      const status = assignedStatus(pr);
       return h_flex().id(key).px(8).py(6).gap(8).items_center().rounded(8).cursor_pointer()
         .when(on, (el) => el.bg(t.selected)).when(!on, (el) => el.hover((st) => st.bg(t.hover)))
         .on_click(() => selectReview(pr.url))
@@ -587,7 +616,11 @@ export default class Reviews extends View {
         .child(svg(ICON(pr.isDraft ? "pr-draft" : "pr-open")).size(13).flex_none().text_color(pr.isDraft ? t.dim : t.done))
         .child(v_flex().flex_1().min_w(0)
           .child(div().truncate().text_size(13).text_color(t.foreground).child(pr.title))
-          .child(div().truncate().text_size(11).text_color(t.dim).child(isSnoozed(pr) ? `${base(pr.repo)}#${pr.number} · until ${when(snoozedUntil(pr))}` : `${grouped ? "" : base(pr.repo)}#${pr.number} · @${pr.author} · ${pr.isDraft ? "draft · " : ""}${pr.inProgress ? (pr.again ? "review again" : pr.replied ? "new reply" : "commented") : ago(pr.updatedAt)}`)));
+          .child(status
+            ? div().truncate().text_size(11).text_color(statusColor(status)).child(`${base(pr.repo)}#${pr.number} · ${status}`)
+            : div().truncate().text_size(11).text_color(t.dim).child(isSnoozed(pr) ? `${base(pr.repo)}#${pr.number} · until ${when(snoozedUntil(pr))}` : `${grouped ? "" : base(pr.repo)}#${pr.number} · @${pr.author} · ${pr.isDraft ? "draft · " : ""}${pr.inProgress ? (pr.again ? "review again" : pr.replied ? "new reply" : "commented") : ago(pr.updatedAt)}`)))
+        .when(merging(watchEntry(pr.url)) && Boolean(pr.assigned), (el) => el.child(div().id(`${key}-merge`).flex_none().text_color(t.done).tooltip("Merge when ready is on")
+          .child(svg(SICON("pr-merged")).size(12))));
     };
     const settledRow = (e) => h_flex().id(`review-settled-${e.pr.url}`).px(8).py(5).gap(8).items_center().rounded(6).cursor_pointer()
       .when(e.pr.url === selected, (el) => el.bg(t.selected)).when(e.pr.url !== selected, (el) => el.hover((st) => st.bg(t.hover)))
@@ -1622,7 +1655,10 @@ export default class Reviews extends View {
   }
 
   finishPanel(t, pr, details) {
-    const kinds = [["COMMENT", "Comment", "Submit general feedback without explicit approval."], ["APPROVE", "Approve", "Submit feedback and approve merging these changes."], ["REQUEST_CHANGES", "Request changes", "Submit feedback that must be addressed before merging."]];
+    const kinds = [["COMMENT", "Comment", "Submit general feedback without explicit approval."], ["APPROVE", "Approve", "Submit feedback and approve merging these changes."],
+      // For one assigned to you, approving is usually the step before merging it.
+      ...(mergeAction(pr) && !mergeAction(pr).on ? [["APPROVE_MERGE", "Approve and merge when ready", `Approve, then add it to the merge queue, or merge it in your merge hours, once it is green.${pr.isDraft ? " It marks the draft ready for review first." : ""}`]] : []),
+      ["REQUEST_CHANGES", "Request changes", "Submit feedback that must be addressed before merging."]];
     const pick = this.reviewEvent ?? "COMMENT";
     const busy = this.posting === "review";
     const option = ([id, title, hint]) => h_flex().id(`event-${id}`).gap(10).items_start().py(4).cursor_pointer()
@@ -1642,8 +1678,9 @@ export default class Reviews extends View {
         .child(this.sendButton(t, "review-submit", "Submit review", busy, (_e, cx) => this.submitReview(pr, details, pick, cx))));
   }
 
-  submitReview(pr, details, event, cx) {
+  submitReview(pr, details, choice, cx) {
     const body = this.reviewBody.value().trim();
+    const event = choice === "APPROVE_MERGE" ? "APPROVE" : choice;
     this.posting = "review";
     this.postError = null;
     cx.notify();
@@ -1655,15 +1692,19 @@ export default class Reviews extends View {
           await this.gql("mutation($p: ID!, $c: GitObjectID!, $e: PullRequestReviewEvent!, $b: String) { addPullRequestReview(input: { pullRequestId: $p, commitOID: $c, event: $e, body: $b }) { pullRequestReview { id } } }", { p: details.prId, c: pr.headRefOid, e: event, b: body });
         }
         const reason = { APPROVE: "approved", REQUEST_CHANGES: "changes requested", COMMENT: "commented" }[event];
-        // An approval moves on to the next pull request that waits for you, when there is one.
-        const next = event === "APPROVE" ? nextWaiting(pr.url) : null;
-        if (event === "APPROVE") setShared("reviews.settled", { ...settledReviews(), [pr.url]: { pr, reason, at: Date.now() } });
+        if (choice === "APPROVE_MERGE") mergeAction(pr)?.run();
+        // An approval moves on to the next pull request that waits for you, when there is one. One assigned to
+        // you stays, in Assigned to you, until it merges, so you can see its merge state.
+        const stays = Boolean(pr.assigned);
+        const next = event === "APPROVE" && !stays ? nextWaiting(pr.url) : null;
+        if (event === "APPROVE" && !stays) setShared("reviews.settled", { ...settledReviews(), [pr.url]: { pr, reason, at: Date.now() } });
         this.reviewBody.set_value("");
         this.previews?.delete("review");
         this.finishing = false;
         this.reviewEvent = null;
         // After the last approval there is nothing left to show, so the main area shows All caught up.
-        if (event === "APPROVE" && !next) setShared("reviews.selected", null);
+        if (event === "APPROVE" && !next && !stays) setShared("reviews.selected", null);
+        if (stays && event === "APPROVE") notify({ title: `Approved ${base(pr.repo)}#${pr.number}`, body: choice === "APPROVE_MERGE" ? "Merge when ready is on." : "It stays under Assigned to you until it merges.", level: "success", timeout: 3000 });
         if (next) {
           selectReview(next.url);
           notify({ title: `Approved ${base(pr.repo)}#${pr.number}`, body: `Next: ${next.title}`, level: "success", timeout: 3000 });

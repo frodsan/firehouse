@@ -14,6 +14,7 @@ Read ~/.config/herdr-app/AGENTS.md, then add this layout from its latest release
 - Reviews has an "Assigned to you" group at the top, with the pull requests assigned to you that you did not open, drafts too.
 - "Approvals" can add reviewers: GitHub's suggested reviewers, and a box that searches people and teams as you type.
 - A pull request assigned to you has "Merge when ready" without pinning it first. On a draft, it marks it ready for review first.
+- Finish your review has "Approve and merge when ready" for a pull request assigned to you. Approved ones stay under "Assigned to you", with their merge state, until they merge.
 
 ### Enhancements
 
@@ -22,6 +23,7 @@ Read ~/.config/herdr-app/AGENTS.md, then add this layout from its latest release
 
 ### Bug fixes
 
+- Fix: outside merge hours, a pinned pull request says when it queues or merges, like "Monday at 8:00", not only the hour.
 - Fix: a reaction in a review shows at once. Posting, resolving or a new commit no longer reloads the whole view.
 
 ## 0.9.0 · 2026-12-04
