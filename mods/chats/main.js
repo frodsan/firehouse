@@ -2,14 +2,19 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { spaces, panes, run, exec, theme, shared, setShared, nextCommand, readTextFile, writeTextFile, appHome, home, props, openOverlay, hc } from "herdr";
 
-const CLAUDE = "claude";
+import { AGENTS, defaultAgent, isAgentPane, quickAsk } from "./agents.js";
+
+// A chat runs the agent it started with, saved as agent in chats.json. A chat without one is a Claude Code one.
+const chatAgent = (meta) => AGENTS[meta?.agent] ?? AGENTS.claude;
+const newChatAgent = () => AGENTS[defaultAgent((shared("firehouse.settings") ?? {}).codingAgent)];
 const CHATS_DIR = () => `${appHome()}/data/chats`;
 const CHATS_CWD = () => `${CHATS_DIR()}/workspace`;
 const CHATS_META = () => `${CHATS_DIR()}/chats.json`;
 const CHATS_PROJECT = () => `${home()}/.claude/projects/${CHATS_CWD().replace(/[^A-Za-z0-9]/g, "-")}`;
 const map = (key) => shared(key) ?? {};
 const isChatSpace = (s) => s.folder === CHATS_CWD() || Object.values(map("chats.space")).includes(s.id);
-const chatTitle = (title) => { const t = (title ?? "").replace(/^[^\p{L}\p{N}]+/u, "").trim(); return t && !/^claude( code)?$/i.test(t) ? t : null; };
+// The pane title, without the agent's own part: Claude Code's leading mark, or opencode's "OC | ".
+const chatTitle = (title) => { const t = (title ?? "").replace(/^OC \| /, "").replace(/^[^\p{L}\p{N}]+/u, "").trim(); return t && !/^(claude( code)?|opencode)$/i.test(t) ? t : null; };
 const newUuid = () => "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => { const r = Math.floor(Math.random() * 16); return (c === "x" ? r : (r & 3) | 8).toString(16); });
 
 async function updateChatsMeta(change) {
@@ -22,7 +27,7 @@ async function updateChatsMeta(change) {
 
 function claudePane(s, ps) {
   const tabs = new Set((s.tabs ?? []).map((t) => t.id));
-  return ps.find((p) => tabs.has(p.tab) && p.terminal && (p.program?.key === "claude" || /claude/i.test(p.app ?? "")));
+  return ps.find((p) => tabs.has(p.tab) && p.terminal && isAgentPane(p));
 }
 
 const DAY = 86400000;
@@ -38,9 +43,19 @@ const keepLabel = () => {
   }
   return parts.join(" ") || "1 minute";
 };
-const claudeRunning = (p) => p.program?.key === "claude" || p.status != null;
+const claudeRunning = (p) => isAgentPane(p) || p.status != null;
 
 async function trashChat(id) {
+  const meta = JSON.parse((await readTextFile(CHATS_META()).catch(() => null)) ?? "{}");
+  // opencode keeps its own sessions, so its chat is deleted there. It has no Trash.
+  if (meta[id]?.agent === "opencode") {
+    await shellRun('opencode session delete "$1" >/dev/null 2>&1', [id]).catch(() => null);
+    await updateChatsMeta((m) => { delete m[id]; });
+    const live = { ...map("chats.space") };
+    delete live[id];
+    setShared("chats.space", live);
+    return;
+  }
   const script = 'mkdir -p "$HOME/.Trash" && for p in "$1/$2.jsonl" "$1/$2"; do [ -e "$p" ] && mv "$p" "$HOME/.Trash/chat-$(basename "$p")-$3"; done; true';
   await exec("sh", ["-c", script, "sh", CHATS_PROJECT(), id, String(Date.now())]).catch(() => null);
   await updateChatsMeta((m) => { delete m[id]; });
@@ -114,8 +129,10 @@ export default class Chats extends View {
       const tabs = new Set(space.tabs.map((tab) => tab.id));
       const own = ps.filter((p) => tabs.has(p.tab));
       if (own.some(claudeRunning) || own.length !== 1 || !own[0].terminal) continue;
-      const stored = await exec("test", ["-f", `${CHATS_PROJECT()}/${chat}.jsonl`]).then((r) => r.code === 0).catch(() => false);
-      if (stored) hc(["send", own[0].terminal, `${CLAUDE} --resume ${chat}`]);
+      const meta = JSON.parse((await readTextFile(CHATS_META()).catch(() => null)) ?? "{}");
+      const agent = chatAgent(meta[chat]);
+      const stored = agent.id === "opencode" || (await exec("test", ["-f", `${CHATS_PROJECT()}/${chat}.jsonl`]).then((r) => r.code === 0).catch(() => false));
+      if (stored) hc(["send", own[0].terminal, agent.resume(chat).join(" ")]);
     }
   }
 
@@ -125,14 +142,14 @@ export default class Chats extends View {
     try {
       const meta = JSON.parse((await readTextFile(CHATS_META()).catch(() => null)) ?? "{}");
       for (const [id, m] of Object.entries(meta)) {
-        if (m.titled || m.archivedAt) continue;
+        if (m.titled || m.archivedAt || m.agent === "opencode") continue;
         const first = await exec("sh", ["-c", 'head -c 400000 "$1" 2>/dev/null | grep -m1 -F "$2"', "sh", `${CHATS_PROJECT()}/${id}.jsonl`, '"type":"user"']).catch(() => null);
         let text = "";
         try { const c = JSON.parse(first?.stdout ?? "").message?.content; text = typeof c === "string" ? c : (c ?? []).map((x) => x.text ?? "").join(" "); } catch {}
         text = text.replace(/<[^>]+>[\s\S]*?<\/[^>]+>/g, "").replace(/\s+/g, " ").trim();
         if (!text) continue;
-        const r = await shellRun('claude -p "$@" < /dev/null', [...quickFlags(), `${TITLE_PROMPT}\n\n<message>\n${text.slice(0, 2000)}\n</message>`]).catch(() => null);
-        const title = (r?.code === 0 ? r.stdout : "").split("\n").map((l) => l.trim()).find(Boolean)?.replace(/^["'“]+|["'”.]+$/g, "").slice(0, 60);
+        const answer = await quickAsk(AGENTS.claude, `${TITLE_PROMPT}\n\n<message>\n${text.slice(0, 2000)}\n</message>`, quickFlags(), shellRun);
+        const title = answer.split("\n").map((l) => l.trim()).find(Boolean)?.replace(/^["'“]+|["'”.]+$/g, "").slice(0, 60);
         if (!title) continue;
         await updateChatsMeta((all) => { all[id] = { ...(all[id] ?? {}), name: title, titled: true }; });
         const spaceId = map("chats.space")[id];
@@ -221,7 +238,7 @@ export default class Chats extends View {
       const stored = new Set(files.map((x) => x.id));
       const claimed = new Set(Object.keys(meta));
       const moves = [];
-      const orphans = Object.entries(meta).filter(([id, m]) => !stored.has(id) && m.createdAt && live.has(map("chats.space")[id])).sort((a, b) => b[1].createdAt - a[1].createdAt);
+      const orphans = Object.entries(meta).filter(([id, m]) => m.agent !== "opencode" && !stored.has(id) && m.createdAt && live.has(map("chats.space")[id])).sort((a, b) => b[1].createdAt - a[1].createdAt);
       for (const [id, m] of orphans) {
         const file = files.filter((f) => !claimed.has(f.id) && f.at >= m.createdAt).sort((a, b) => b.at - a.at)[0];
         if (!file) continue;
@@ -256,8 +273,26 @@ export default class Chats extends View {
         const space = spaces().find((sp) => sp.id === spaceId);
         if (space?.name === "New chat" && name && name !== "New chat") run("space.rename", { id: spaceId, name });
       }
+      // opencode chats: their titles and times come from opencode's own sessions in the chats folder.
+      if (Object.values(meta).some((m) => m.agent === "opencode")) {
+        const r2 = await shellRun('cd "$1" && opencode session list --format json -n 200', [CHATS_CWD()]).catch(() => null);
+        let list = [];
+        try { list = r2?.code === 0 ? JSON.parse(r2.stdout) : []; } catch {}
+        const named = {};
+        for (const sess of list) {
+          const m = meta[sess.id];
+          if (!m || m.agent !== "opencode") continue;
+          m.updatedAt = sess.updated ?? m.updatedAt;
+          if (sess.title && (!m.name || m.name === "New chat")) named[sess.id] = sess.title.length > 60 ? `${sess.title.slice(0, 57)}…` : sess.title;
+        }
+        if (Object.keys(named).length) meta = await updateChatsMeta((all) => { for (const [id, name] of Object.entries(named)) all[id] = { ...(all[id] ?? {}), name }; });
+        for (const [id, spaceId] of Object.entries(map("chats.space"))) {
+          const space = spaces().find((sp) => sp.id === spaceId);
+          if (named[id] && space?.name === "New chat") run("space.rename", { id: spaceId, name: named[id] });
+        }
+      }
       const ids = new Set(files.map((x) => x.id));
-      const fresh = Object.entries(meta).filter(([id]) => !ids.has(id)).map(([id, m]) => ({ id, at: m.createdAt ?? 0 }));
+      const fresh = Object.entries(meta).filter(([id]) => !ids.has(id)).map(([id, m]) => ({ id, at: m.updatedAt ?? m.createdAt ?? 0 }));
       this.chats = [...files, ...fresh].map((x) => ({ id: x.id, at: x.at, name: meta[x.id]?.name ?? "New chat", archivedAt: meta[x.id]?.archivedAt ?? null })).sort((a, b) => b.at - a.at);
     } finally {
       this.chatsLoading = false;
@@ -271,14 +306,18 @@ export default class Chats extends View {
     const existing = spaces().find((sp) => sp.id === spaceId);
     if (existing) return run("space.select", { id: existing.id });
     await exec("mkdir", ["-p", CHATS_CWD()]);
-    const stored = await exec("test", ["-f", `${CHATS_PROJECT()}/${chat.id}.jsonl`]).then((r) => r.code === 0).catch(() => false);
+    const meta = JSON.parse((await readTextFile(CHATS_META()).catch(() => null)) ?? "{}");
+    const agent = chatAgent(meta[chat.id]);
     setShared("chats.pending", [...(shared("chats.pending") ?? []), { name: chat.name, chat: chat.id, at: Date.now() }]);
-    run("space.new", { name: chat.name, folder: CHATS_CWD(), argv: stored ? [CLAUDE, "--resume", chat.id] : [CLAUDE, "--session-id", chat.id] });
+    // opencode creates the session with this ID the first time, and resumes it after that.
+    if (agent.id === "opencode") return run("space.new", { name: chat.name, folder: CHATS_CWD(), argv: agent.resume(chat.id) });
+    const stored = await exec("test", ["-f", `${CHATS_PROJECT()}/${chat.id}.jsonl`]).then((r) => r.code === 0).catch(() => false);
+    run("space.new", { name: chat.name, folder: CHATS_CWD(), argv: stored ? agent.resume(chat.id) : ["claude", "--session-id", chat.id] });
   }
 
   confirmRemove(chat) {
     setShared("chats.removing", chat.id);
-    const detail = `Herdr closes “${chat.name}” and moves its Claude conversation to the Trash.`;
+    const detail = `Herdr closes “${chat.name}” and deletes its conversation. A Claude Code conversation goes to the Trash.`;
     // The confirm dialog has a fixed height, so it grows with the text: 180px holds 3 lines of about 52 characters.
     openOverlay({ mod: "confirm", kind: "dialog", width: 420, height: 114 + 22 * Math.max(3, Math.ceil(detail.length / 52)), props: {
       title: "Remove chat?",
@@ -312,8 +351,9 @@ export default class Chats extends View {
   newChat(cx) {
     cx.spawn(async (cx) => {
       await exec("mkdir", ["-p", CHATS_CWD()]);
-      const id = newUuid();
-      await updateChatsMeta((m) => { m[id] = { name: "New chat", createdAt: Date.now() }; });
+      const agent = newChatAgent();
+      const id = agent.newSessionId() ?? newUuid();
+      await updateChatsMeta((m) => { m[id] = { name: "New chat", createdAt: Date.now(), ...(agent.id === "claude" ? {} : { agent: agent.id }) }; });
       // chats.new runs in the background copy, so tell the list copy to reload now, not on its 10s timer.
       setShared("chats.changed", Date.now());
       await this.openChat({ id, name: "New chat" });
@@ -386,7 +426,7 @@ export default class Chats extends View {
           cx.stop_propagation();
           setShared("chats.removing", archived.map((chat) => chat.id));
           const n = archived.length;
-          const detail = `Herdr moves ${n === 1 ? "its Claude conversation" : "their Claude conversations"} to the Trash.`;
+          const detail = `Herdr deletes ${n === 1 ? "its conversation" : "their conversations"}. Claude Code conversations go to the Trash.`;
           openOverlay({ mod: "confirm", kind: "dialog", width: 420, height: 180, props: { title: `Remove ${n} archived ${n === 1 ? "chat" : "chats"}?`, detail, command: { name: "chats.remove", args: {} } } });
         })
         .child("Remove all")));

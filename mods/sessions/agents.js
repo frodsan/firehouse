@@ -1,4 +1,6 @@
 // The coding agents Firehouse can start in a session, and how to start, resume and ask each one.
+// mods/chats/agents.js is a copy, because a mod cannot import from another mod's folder. dev/install.sh stops
+// when the two differ.
 // Every session remembers its agent in the shared key sessions.agent, so a session started with one agent
 // always resumes with it. A session without an entry there is a Claude Code one, from before agents.
 import { shared, setShared } from "herdr";

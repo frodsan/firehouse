@@ -67,6 +67,11 @@ link() {
 }
 
 sync_mods() {
+  # The chats mod has its own copy of agents.js, because a mod cannot import from another mod's folder.
+  if ! cmp -s "$ROOT/mods/sessions/agents.js" "$ROOT/mods/chats/agents.js"; then
+    echo "mods/chats/agents.js differs from mods/sessions/agents.js. Copy it: cp mods/sessions/agents.js mods/chats/agents.js" >&2
+    exit 1
+  fi
   echo "==> Mods"
   local dir name target
   for dir in "$ROOT"/mods/*/; do
