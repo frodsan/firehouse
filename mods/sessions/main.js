@@ -1,7 +1,7 @@
 import { View, div, svg, image } from "gpui-kit";
 import { initBar, renderBar } from "./bar.js";
 import { PullRequestPanel, updateBranchCommand } from "./pr.js";
-import { AGENTS, AGENT_ORDER, defaultAgent, agentOf, setAgentOf, isAgentPane, installedAgents, setInstalledAgents, forAgent, quickAsk } from "./agents.js";
+import { AGENTS, AGENT_ORDER, OPENCODE_SESSION_SCRIPT, defaultAgent, agentOf, setAgentOf, isAgentPane, installedAgents, setInstalledAgents, forAgent, quickAsk } from "./agents.js";
 import { conf, setConf, openSettings, quickFlags, inMergeHours, mergeHoursLabel } from "./config.js";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, TextView } from "gpui-base";
 import { hc, keys, spaces, panes, machines, layout, run, exec, theme, shared, setShared, openOverlay, closeOverlay, props, nextCommand, playSound, readTextFile, writeTextFile, appHome, home, window, pickFolder, notify } from "herdr";
@@ -299,6 +299,8 @@ if [ "$WORKTREE" = 1 ] || [ "$WORKTREE" = 2 ]; then
 fi
 TEXT=$(cat "$MESSAGE_FILE" 2>/dev/null)
 rm -f "$MESSAGE_FILE"
+# An agent that needs a step before it starts, in the session's folder: opencode creates its session there.
+[ -n "$SETUP" ] && sh -c "$SETUP"
 [ -z "$TEXT" ] && exec "$@"
 [ -n "$PROMPT_FLAG" ] && exec "$@" "$PROMPT_FLAG" "$TEXT"
 exec "$@" "$TEXT"
@@ -383,7 +385,11 @@ async function ensureStartScript() {
   const scriptPath = `${dir}/start.sh`;
   const current = await readTextFile(scriptPath).catch(() => null);
   if (current !== START_SCRIPT) await writeTextFile(scriptPath, START_SCRIPT, current);
-  return { dir, scriptPath };
+  // The script that creates an opencode session with its model, effort and note, before the start script opens it.
+  const sessionScript = `${dir}/opencode-session.sh`;
+  const currentSession = await readTextFile(sessionScript).catch(() => null);
+  if (currentSession !== OPENCODE_SESSION_SCRIPT) await writeTextFile(sessionScript, OPENCODE_SESSION_SCRIPT, currentSession);
+  return { dir, scriptPath, sessionScript };
 }
 
 const SPINOFF_DIR = () => `${appHome()}/data/spinoff`;
@@ -407,7 +413,7 @@ async function spinOff(req) {
     `Do not edit files in ${cwd}: it belongs to the other session.`,
     stack ? `If you open a pull request, use ${stack} as its base branch.` : "",
   ].filter(Boolean).join(" ");
-  const { dir, scriptPath } = await ensureStartScript();
+  const { dir, scriptPath, sessionScript } = await ensureStartScript();
   const messagePath = `${dir}/${newId()}.txt`;
   await writeTextFile(messagePath, brief, null);
   const previous = spaces().find((sp) => sp.active)?.id ?? null;
@@ -416,11 +422,10 @@ async function spinOff(req) {
   // The new session uses the agent of the session it comes from.
   const agent = source ? agentOf(source.id) : AGENTS[newSessionAgent()];
   const session = agent.newSessionId();
-  // An agent without a separate note, opencode, gets it at the start of the first message.
-  if (agent.id !== "claude") await writeTextFile(messagePath, `${note}\n\n${brief}`, brief);
   setShared("sessions.pending", (shared("sessions.pending") ?? []).map((p) => (p.where === `${messagePath}.dir` ? { ...p, agent: agent.id, claude: session } : p)));
   const argv = agent.start({ mode: req.mode || "auto", note: agent.id === "claude" ? note : null, session });
-  run("space.new", { name, folder: root, machine: source?.machine ?? "", argv: ["env", `HERDR_BASE=${stack}`, ...(agent.promptFlag ? [`PROMPT_FLAG=${agent.promptFlag}`] : []), "sh", scriptPath, root, branch, messagePath, "1", ...argv] });
+  const pre = await startArgs(agent, { dir, sessionScript, session, note: agent.id === "claude" ? null : note });
+  run("space.new", { name, folder: root, machine: source?.machine ?? "", argv: ["env", `HERDR_BASE=${stack}`, ...pre.slice(1), "sh", scriptPath, root, branch, messagePath, "1", ...argv] });
   if (previous) run("space.select", { id: previous });
   autoNotify({ title: `Spun off “${name}”`, body: stack ? `${branch}, stacked on ${stack}` : branch, level: "success", timeout: 5000 });
 }
@@ -434,9 +439,23 @@ function sessionName(text) {
 // The agent for new sessions, from the codingAgent setting.
 const newSessionAgent = () => defaultAgent(conf().codingAgent);
 // The flags of a quick question: Claude Code's quick model and effort, or opencode's quick model.
-const quickFlagsFor = (id) => (id === "opencode" ? (conf().opencodeQuickModel || installedAgents().opencodeQuick ? ["--model", conf().opencodeQuickModel || installedAgents().opencodeQuick] : []) : quickFlags());
-// What goes before the start script, so it hands the first message to the agent the way the agent takes it.
-const startArgs = (agent) => (agent.promptFlag ? ["env", `PROMPT_FLAG=${agent.promptFlag}`] : []);
+const quickFlagsFor = (id) => {
+  if (id !== "opencode") return quickFlags();
+  const model = conf().opencodeQuickModel || installedAgents().opencodeQuick;
+  return model ? ["--model", `${model}${conf().opencodeQuickEffort ? `#${conf().opencodeQuickEffort}` : ""}`] : [];
+};
+// What goes before the start script: how it hands the first message to the agent, and the agent's first step, such
+// as creating an opencode session with its model, effort and note. The note goes in a file next to the message.
+async function startArgs(agent, { dir, sessionScript, session, model, effort, note }) {
+  let notePath = "";
+  if (note && agent.setup) {
+    notePath = `${dir}/${newId()}.note`;
+    await writeTextFile(notePath, note, null);
+  }
+  const setup = agent.setup ? agent.setup({ script: sessionScript, session, model, effort, notePath }) : "";
+  const vars = [...(agent.promptFlag ? [`PROMPT_FLAG=${agent.promptFlag}`] : []), ...(setup ? [`SETUP=${setup}`] : [])];
+  return vars.length ? ["env", ...vars] : [];
+}
 
 // The conversation of a session in cwd: Claude Code's newest in ~/.claude/projects, or opencode's newest session there.
 async function conversationFor(agentId, cwd) {
@@ -460,10 +479,16 @@ async function checkAgents() {
   const found = {};
   for (const id of AGENT_ORDER) found[id] = (await shellRun(`command -v ${AGENTS[id].bin} >/dev/null 2>&1`, []).catch(() => null))?.code === 0;
   if (found.opencode) {
-    const r = await shellRun("opencode models 2>/dev/null", []).catch(() => null);
-    const models = (r?.stdout ?? "").split("\n").map((m) => m.trim()).filter(Boolean);
+    // The models with their names and effort levels, which opencode calls variants, and its default model.
+    const r = await shellRun("opencode api GET /api/model 2>/dev/null", []).catch(() => null);
+    const d = await shellRun("opencode api GET /api/model/default 2>/dev/null", []).catch(() => null);
+    let models = [];
+    let fallback = null;
+    try { models = (JSON.parse(r?.stdout || "{}").data ?? []).map((m) => ({ ref: `${m.providerID}/${m.id}`, name: m.name || m.id, efforts: (m.variants ?? []).map((v) => v.id).filter((v) => v && v !== "none") })); } catch {}
+    try { const m = JSON.parse(d?.stdout || "{}").data; if (m) fallback = { ref: `${m.providerID}/${m.id}`, name: m.name || m.id }; } catch {}
     found.opencodeModels = models;
-    found.opencodeQuick = [...models].reverse().find((m) => /haiku|mini|flash|small|lite/i.test(m)) ?? null;
+    found.opencodeDefault = fallback;
+    found.opencodeQuick = models.find((m) => /haiku|mini|flash|small|lite/i.test(m.name))?.ref ?? null;
   }
   setInstalledAgents(found);
   return found;
@@ -2493,7 +2518,7 @@ export default class Sessions extends View {
 
   initComposer(cx) {
     const p = props().composer;
-    this.composer = { folder: p.folder, section: p.section, where: "worktree", whereTouched: false, folderTouched: false, autoFor: null, model: localStorage.getItem("composer.model") || null, effort: localStorage.getItem("composer.effort") || null, mode: localStorage.getItem("composer.mode") || "auto", agent: newSessionAgent(), focus: Boolean(shared("focus.on")) || localStorage.getItem("composer.focus") === "1", starting: null, error: null };
+    this.composer = { folder: p.folder, section: p.section, where: "worktree", whereTouched: false, folderTouched: false, autoFor: null, model: localStorage.getItem("composer.model") || null, effort: localStorage.getItem("composer.effort") || null, mode: localStorage.getItem("composer.mode") || "auto", agent: newSessionAgent(), ocModel: localStorage.getItem("composer.ocModel") || null, ocEffort: localStorage.getItem("composer.ocEffort") || null, focus: Boolean(shared("focus.on")) || localStorage.getItem("composer.focus") === "1", starting: null, error: null };
     this.agentOpen = null;
     this.claudeDefaults = null;
     cx.spawn(async (cx) => { this.claudeDefaults = await claudeDefaults(); cx.notify(); });
@@ -2537,11 +2562,7 @@ export default class Sessions extends View {
         folderKey ??= folders.find((key) => base(JSON.parse(key)[1]).toLowerCase() === (repo ?? "").toLowerCase());
         if (!folderKey) return notify({ title: `No ${owner}/${repo} folder in Sessions`, body: "Add the repo's folder in Sessions, then press Check out again.", level: "warning" });
         const [machine, folder] = JSON.parse(folderKey);
-        const dir = `${appHome()}/data/new-session`;
-        await exec("mkdir", ["-p", dir]);
-        const scriptPath = `${dir}/start.sh`;
-        const current = await readTextFile(scriptPath).catch(() => null);
-        if (current !== START_SCRIPT) await writeTextFile(scriptPath, START_SCRIPT, current);
+        const { dir, scriptPath, sessionScript } = await ensureStartScript();
         const messagePath = `${dir}/${newId()}.txt`;
         await writeTextFile(messagePath, "", null);
         const title = await exec("gh", ["pr", "view", url, "--json", "title", "--jq", ".title"], { cwd: folder }).catch(() => null);
@@ -2550,7 +2571,7 @@ export default class Sessions extends View {
         const agent = AGENTS[newSessionAgent()];
         const session = agent.newSessionId();
         setShared("sessions.pending", [...(shared("sessions.pending") ?? []), { name, section: null, focus: true, where: `${messagePath}.dir`, agent: agent.id, claude: session, at: Date.now() }]);
-        run("space.new", { name, folder, machine: machine ?? "", argv: [...startArgs(agent), "sh", scriptPath, folder, url, messagePath, "2", ...agent.start({ mode, session })] });
+        run("space.new", { name, folder, machine: machine ?? "", argv: [...(await startArgs(agent, { dir, sessionScript, session })), "sh", scriptPath, folder, url, messagePath, "2", ...agent.start({ mode, session })] });
       } catch (e) {
         notify({ title: "Could not check out the pull request", body: e.message, level: "error" });
       }
@@ -2563,7 +2584,7 @@ export default class Sessions extends View {
     if (!text || !c.folder || (!background && c.starting)) return;
     const link = text.match(PR_LINK);
     const where = c.where === "pr" && !link ? "worktree" : c.where;
-    const choice = { folder: c.folder, section: c.section, where, worktree: where !== "main", pr: where === "pr" ? link[0] : null, model: c.model, effort: c.effort, mode: c.mode, focus: c.focus, agent: c.agent ?? newSessionAgent() };
+    const choice = { folder: c.folder, section: c.section, where, worktree: where !== "main", pr: where === "pr" ? link[0] : null, model: c.model, effort: c.effort, mode: c.mode, focus: c.focus, agent: c.agent ?? newSessionAgent(), ocModel: c.ocModel, ocEffort: c.ocEffort };
     localStorage.setItem("composer.focus", c.focus ? "1" : "0");
     const [machine, folder] = JSON.parse(choice.folder);
     let name = sessionName(text);
@@ -2571,6 +2592,8 @@ export default class Sessions extends View {
     localStorage.setItem("composer.model", choice.model ?? "");
     localStorage.setItem("composer.effort", choice.effort ?? "");
     localStorage.setItem("composer.mode", choice.mode);
+    localStorage.setItem("composer.ocModel", choice.ocModel ?? "");
+    localStorage.setItem("composer.ocEffort", choice.ocEffort ?? "");
     c.error = null;
     if (background) {
       this.message.set_value("");
@@ -2584,11 +2607,7 @@ export default class Sessions extends View {
     cx.spawn(async (cx) => {
       try {
         const id = newId();
-        const dir = `${appHome()}/data/new-session`;
-        await exec("mkdir", ["-p", dir]);
-        const scriptPath = `${dir}/start.sh`;
-        const current = await readTextFile(scriptPath).catch(() => null);
-        if (current !== START_SCRIPT) await writeTextFile(scriptPath, START_SCRIPT, current);
+        const { dir, scriptPath, sessionScript } = await ensureStartScript();
         const messagePath = `${dir}/${id}.txt`;
         await writeTextFile(messagePath, choice.pr && text.replace(choice.pr, "").trim() === "" ? "" : text, null);
         if (choice.pr) {
@@ -2601,11 +2620,9 @@ export default class Sessions extends View {
         const agent = AGENTS[choice.agent] ?? AGENTS[newSessionAgent()];
         const session = agent.newSessionId();
         const note = choice.where === "main" ? mainCheckoutNote(base(folder)) : null;
-        // An agent without a separate note, opencode, gets it at the start of the first message.
-        if (note && agent.id !== "claude") await writeTextFile(messagePath, `${note}\n\n${text}`, null);
         const flags = agent.start({ model: agent.id === "claude" ? choice.model : null, effort: agent.id === "claude" ? choice.effort : null, mode: choice.mode, note: agent.id === "claude" ? note : null, session });
         setShared("sessions.pending", [...(shared("sessions.pending") ?? []), { name, section: choice.section, focus: choice.focus || Boolean(shared("focus.on")), where: `${messagePath}.dir`, agent: agent.id, claude: session, at: Date.now() }]);
-        run("space.new", { name, folder, machine: machine ?? "", argv: [...startArgs(agent), "sh", scriptPath, folder, branch, messagePath, choice.pr ? "2" : choice.worktree ? "1" : "0", ...flags] });
+        run("space.new", { name, folder, machine: machine ?? "", argv: [...(await startArgs(agent, { dir, sessionScript, session, model: choice.ocModel ?? (choice.ocEffort ? installedAgents().opencodeDefault?.ref : null), effort: choice.ocEffort, note: agent.id === "claude" ? null : note })), "sh", scriptPath, folder, branch, messagePath, choice.pr ? "2" : choice.worktree ? "1" : "0", ...flags] });
         if (background) {
           if (previous) run("space.select", { id: previous });
           if (launch) launch.state = choice.pr ? `#${choice.pr.split("/").pop()}` : branch ? branch : "started";
@@ -2674,7 +2691,17 @@ export default class Sessions extends View {
     const both = AGENT_ORDER.every((id) => installedAgents()[id]);
     const modes = agent.id === "claude" ? MODES : MODES.filter(([v]) => v === "auto" || v === "manual");
     if (!modes.some(([v]) => v === c.mode)) c.mode = "auto";
-    const agentSummary = agent.id === "claude" ? [modelLabel, effortLabel, labelOf(MODES, c.mode)].join(" · ") : ["opencode's default model", labelOf(MODES, c.mode)].join(" · ");
+    // opencode's models and their effort levels come from its API, saved in firehouse.agents. An effort needs a model,
+    // so with the default model the effort applies to opencode's default.
+    const oc = installedAgents();
+    const ocModels = oc.opencodeModels ?? [];
+    if (c.ocModel && !ocModels.some((m) => m.ref === c.ocModel)) c.ocModel = null;
+    const ocCurrent = ocModels.find((m) => m.ref === (c.ocModel ?? oc.opencodeDefault?.ref));
+    const ocEfforts = ocCurrent?.efforts ?? [];
+    if (c.ocEffort && !ocEfforts.includes(c.ocEffort)) c.ocEffort = null;
+    const ocModelLabel = c.ocModel ? ocCurrent?.name ?? c.ocModel : oc.opencodeDefault ? `${oc.opencodeDefault.name} (default)` : "Default model";
+    const ocEffortLabel = c.ocEffort ? `${labelOf(EFFORTS, c.ocEffort)} effort` : "Default effort";
+    const agentSummary = agent.id === "claude" ? [modelLabel, effortLabel, labelOf(MODES, c.mode)].join(" · ") : [ocModelLabel, ocEffortLabel, labelOf(MODES, c.mode)].join(" · ");
     return v_flex().id("composer").size_full().min_h(0).p(22).gap(14).bg(t.popover).text_color(t.foreground)
       .key_context("SessionComposer")
       .on_action("composer_start", (_e, cx) => this.startSession(cx))
@@ -2708,6 +2735,11 @@ export default class Sessions extends View {
         .when(agent.id === "claude", (el) => el
           .child(row("Model", MODELS.map(([value, label]) => choice(`model-${value ?? "default"}`, value == null && d.model ? `Default: ${d.model}` : label, c.model === value, () => { c.model = value; }))))
           .child(row("Effort", EFFORTS.map(([value, label]) => choice(`effort-${value ?? "default"}`, value == null && d.effort ? `Default: ${labelOf(EFFORTS, d.effort)}` : label, c.effort === value, () => { c.effort = value; })))))
+        .when(agent.id === "opencode" && ocModels.length > 0, (el) => el
+          .child(row("Model", [[null, oc.opencodeDefault ? `Default: ${oc.opencodeDefault.name}` : "Default model"], ...ocModels.map((m) => [m.ref, m.name])]
+            .map(([value, label]) => choice(`oc-model-${value ?? "default"}`, label, c.ocModel === value, () => { c.ocModel = value; }))))
+          .when(ocEfforts.length > 0, (el) => el.child(row("Effort", [[null, "Default"], ...ocEfforts.map((v) => [v, labelOf(EFFORTS, v)])]
+            .map(([value, label]) => choice(`oc-effort-${value ?? "default"}`, label, c.ocEffort === value, () => { c.ocEffort = value; }))))))
         .child(row("Mode", modes.map(([value, label]) => choice(`mode-${value}`, label, c.mode === value, () => { c.mode = value; })))))
       .when(Boolean(c.launched?.length), (el) => el.child(v_flex().gap(2).flex_none()
         .child(div().text_size(11.5).text_color(t.dim).child(`Started ${c.launched.length} in the background`))

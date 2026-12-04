@@ -7,6 +7,25 @@ import { shared, setShared } from "herdr";
 
 export const AGENT_ORDER = ["claude", "opencode"];
 
+const shellQuote = (text) => `'${String(text).replace(/'/g, "'\\''")}'`;
+
+// Creates an opencode session through the API of opencode's background server, in the current folder, with a model,
+// an effort and a note that stays out of the conversation, as an instruction entry. Arguments: the session ID,
+// provider/model or "", the effort or "", and the path of the note file or "", which it deletes.
+export const OPENCODE_SESSION_SCRIPT = `#!/bin/sh
+SID="$1"; MODEL="$2"; VARIANT="$3"; NOTE="$4"
+q() { printf '%s' "$1" | tr '\\n\\t' '  ' | sed -e 's/\\\\/\\\\\\\\/g' -e 's/"/\\\\"/g'; }
+M=""
+if [ -n "$MODEL" ]; then
+  M=",\\"model\\":{\\"providerID\\":\\"$(q "\${MODEL%%/*}")\\",\\"id\\":\\"$(q "\${MODEL#*/}")\\"\${VARIANT:+,\\"variant\\":\\"$(q "$VARIANT")\\"}}"
+fi
+opencode api POST /api/session -d "{\\"id\\":\\"$SID\\",\\"location\\":{\\"directory\\":\\"$(q "$PWD")\\"}$M}" >/dev/null 2>&1
+if [ -n "$NOTE" ] && [ -f "$NOTE" ]; then
+  opencode api PUT "/api/experimental/session/$SID/instructions/entries/firehouse" -d "{\\"value\\":\\"$(q "$(cat "$NOTE")")\\"}" >/dev/null 2>&1
+  rm -f "$NOTE"
+fi
+`;
+
 export const AGENTS = {
   claude: {
     id: "claude",
@@ -41,13 +60,19 @@ export const AGENTS = {
     install: "brew install anomalyco/tap/opencode-v2",
     isPane: (p) => p.program?.key === "opencode" || /opencode/i.test(p.app ?? ""),
     promptFlag: "--prompt",
-    // opencode has no flag for a model or for a note outside the conversation, so the note goes at the start
-    // of the first message, and the session uses opencode's own default model. Auto mode is --auto, which
-    // approves what the config does not deny. Other modes use opencode's own rules.
+    // opencode's start command has no flag for a model, an effort or a note outside the conversation. So the start
+    // script first creates the session through opencode's API, with them, by running SESSION_SCRIPT in the session's
+    // folder, then opens it. Auto mode is --auto, which approves what the config does not deny. Other modes use
+    // opencode's own rules.
     start: ({ mode, session }) => ["opencode", ...(mode === "auto" ? ["--auto"] : []), ...(session ? ["--session", session] : [])],
+    // The command the start script runs first, in the session's folder: SESSION_SCRIPT with the session ID, the model
+    // as provider/model, the effort and the path of a file with the note. Empty when there is nothing to set.
+    setup: ({ script, session, model, effort, notePath }) => (session && (model || notePath)
+      ? ["sh", script, session, model || "", model ? effort || "" : "", notePath || ""].map(shellQuote).join(" ")
+      : ""),
     resume: (id) => ["opencode", ...(id ? ["--session", id] : [])],
     skill: (name) => `@${name}`,
-    // opencode run answers with one JSON event per line. The answer is the text of the text events. The run
+    // opencode run takes the model as provider/model#effort. It answers with one JSON event per line. The answer is the text of the text events. The run
     // leaves an archived session, which the caller deletes with the session ID it reports.
     quick: (prompt, flags) => ({
       script: 'opencode run --archived --format json "$@" < /dev/null',

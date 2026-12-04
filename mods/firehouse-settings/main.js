@@ -2,7 +2,20 @@ import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { theme, shared, setShared, props, closeOverlay, exec, readTextFile, appHome, run } from "herdr";
 
-const DEFAULTS = { settledDays: 7, archivedDays: 7, branchPrefix: "", autoSettle: true, focusMute: false, focusWorking: true, tomorrowHour: 9, mergeFromHour: 8, mergeToHour: 17, mergeWeekdays: true, autoToasts: false, reviewsRefreshMinutes: 5, reviewsKeepDays: 1, reviewsDiffLayout: "split", quickModel: "haiku", quickEffort: "low", composerAgentOpen: false, codingAgent: "auto", opencodeQuickModel: null };
+const DEFAULTS = { settledDays: 7, archivedDays: 7, branchPrefix: "", autoSettle: true, focusMute: false, focusWorking: true, tomorrowHour: 9, mergeFromHour: 8, mergeToHour: 17, mergeWeekdays: true, autoToasts: false, reviewsRefreshMinutes: 5, reviewsKeepDays: 1, reviewsDiffLayout: "split", quickModel: "haiku", quickEffort: "low", composerAgentOpen: false, codingAgent: "auto", opencodeQuickModel: null, opencodeQuickEffort: null };
+// The coding agents, in the order Firehouse picks them when none is chosen, as in mods/sessions/agents.js.
+const AGENT_IDS = ["claude", "opencode"];
+const AGENT_NAMES = { claude: "Claude Code", opencode: "opencode" };
+const EFFORT_NAMES = { low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max" };
+// Which agents are installed, from the sessions mod. The agent in use is the chosen one when installed, else the first installed.
+const agents = () => shared("firehouse.agents") ?? {};
+const agentInUse = () => {
+  const chosen = (shared("firehouse.settings") ?? {}).codingAgent;
+  const found = agents();
+  if (!found.at) return chosen && chosen !== "auto" ? chosen : "claude";
+  if (chosen && chosen !== "auto" && found[chosen]) return chosen;
+  return AGENT_IDS.find((id) => found[id]) ?? "claude";
+};
 const conf = () => ({ ...DEFAULTS, ...(shared("firehouse.settings") ?? {}) });
 const setConf = (change) => setShared("firehouse.settings", { ...(shared("firehouse.settings") ?? {}), ...change });
 // A newer Firehouse release, from the keys the sessions mod saves.
@@ -190,17 +203,9 @@ export default class Settings extends View {
         .child(group("Chats",
           row("Keep archived chats for", "After that, an archived chat's conversation moves to the Trash.", this.spanControl("archivedDays", days, choice, t))))
         .child(group("New sessions",
-          // Which agents are installed comes from the sessions mod, in firehouse.agents.
-          (() => {
-            const found = shared("firehouse.agents") ?? {};
-            const names = { claude: "Claude Code", opencode: "opencode" };
-            const order = ["claude", "opencode"];
-            const first = order.find((id) => found[id]);
-            const auto = first ? `Automatic (${names[first]})` : "Automatic";
-            const missing = order.filter((id) => found.at && !found[id]).map((id) => names[id]);
-            return row("Coding agent", `The agent that new sessions and chats start. Automatic picks Claude Code, then opencode, whichever is installed. The New session dialog can pick the other one for one session.${missing.length ? ` Not installed: ${missing.join(" and ")}.` : ""}`,
-              chips("codingAgent", [["auto", auto], ...order.filter((id) => !found.at || found[id]).map((id) => [id, names[id]])]));
-          })(),
+          // The agent in use shows as picked: the one chosen, or else the first installed one. Only installed agents show.
+          row("Coding agent", "The agent that new sessions and chats start.",
+            h_flex().gap(4).flex_wrap().children(AGENT_IDS.filter((id) => !agents().at || agents()[id]).map((id) => choice(`codingAgent-${id}`, AGENT_NAMES[id], agentInUse() === id, () => setConf({ codingAgent: id }))))),
           row("Branch prefix", "New worktree branches start with this, e.g. me/fix-login-1a2b. To run a command in each new worktree, add a post-start hook to Worktrunk's config.", input(this.branchPrefix)),
           row("Prompt placeholder", "The gray text in an empty New session prompt. Leave it empty for the default.", input(this.composerPlaceholder)),
           row("Agent options", "Whether the New session dialog shows the agent, model, effort and mode, or folds them under one row.", chips("composerAgentOpen", [[false, "Folded"], [true, "Open"]]))))
@@ -208,8 +213,8 @@ export default class Settings extends View {
           row("Auto-settle", "Settle a session when its pull request merges or closes. You can still turn it off per session.", onOff("autoSettle")),
           row("Keep settled sessions for", "After that, Herdr deletes a settled session's worktree, with any uncommitted changes, and its conversation. The branch always stays, with its commits.", this.spanControl("settledDays", days, choice, t))))
         .child(group("Merge when ready",
-          row("Start queuing at", "Herdr adds approved, green pull requests to the merge queue only during these hours, in your local time. Outside them, they wait.", chips("mergeFromHour", [6, 7, 8, 9, 10].map((h) => [h, `${h}:00`]))),
           row("Weekdays only", "Queue and merge only Monday to Friday.", onOff("mergeWeekdays")),
+          row("Start queuing at", "Herdr adds approved, green pull requests to the merge queue only during these hours, in your local time. Outside them, they wait.", chips("mergeFromHour", [6, 7, 8, 9, 10].map((h) => [h, `${h}:00`]))),
           row("Stop queuing at", "Pull requests already in the queue still merge after this time. In repos without a merge queue, Firehouse merges them itself, also only in these hours.", chips("mergeToHour", [15, 16, 17, 18, 19, 20].map((h) => [h, `${h}:00`])))))
         .child(group("Sessions",
           row("Working group", "Folds the sessions where the agent is working into their own group, in the full list and in focus mode.", onOff("focusWorking"))))
@@ -223,14 +228,22 @@ export default class Settings extends View {
           row("Diff layout", "How Files changed shows diffs. The switch above the files changes it too.", chips("reviewsDiffLayout", [["split", "Split"], ["unified", "Unified"]]))))
         .child(group("Notifications",
           row("Toasts for automatic actions", "Auto-fix, merge when ready, auto-settle, snooze wake-ups and spin-offs. Off: the sidebar shows the change, and Herdr still plays its sounds. Errors from things you click always show.", onOff("autoToasts"))))
+        // Branch names and chat titles come from the agent in use, so only its model and effort show.
         .child(group("Text generation",
-          row("Claude model", "When Claude Code is the agent, it writes branch names for new sessions and titles for chats with this model.", chips("quickModel", [["haiku", "Haiku"], ["sonnet", "Sonnet"], ["opus", "Opus"], ["fable", "Fable"]])),
-          row("Effort", "Default uses your Claude setting.", chips("quickEffort", [[null, "Default"], ["low", "Low"], ["medium", "Medium"], ["high", "High"], ["xhigh", "Extra high"], ["max", "Max"]])),
-          // opencode lists its models with their provider. Automatic picks a small one from that list.
-          ...(((shared("firehouse.agents") ?? {}).opencodeModels ?? []).length
-            ? [row("opencode model", `When opencode is the agent, it writes branch names and titles with this model.${(shared("firehouse.agents") ?? {}).opencodeQuick ? ` Automatic uses ${(shared("firehouse.agents") ?? {}).opencodeQuick.split("/").pop()}.` : ""}`,
-                chips("opencodeQuickModel", [[null, "Automatic"], ...(shared("firehouse.agents") ?? {}).opencodeModels.map((m) => [m, m.split("/").pop().replace(/^[a-z]{2}\.[a-z]+\./, "")])]))]
-            : [])))
+          ...(agentInUse() === "opencode"
+            ? (() => {
+                const models = agents().opencodeModels ?? [];
+                const auto = models.find((m) => m.ref === agents().opencodeQuick);
+                const current = models.find((m) => m.ref === (c.opencodeQuickModel || agents().opencodeQuick));
+                return [
+                  row("Model", "opencode writes branch names for new sessions with this model.", chips("opencodeQuickModel", [[null, auto ? `${auto.name} (small)` : "Small model"], ...models.map((m) => [m.ref, m.name])])),
+                  ...((current?.efforts ?? []).length ? [row("Effort", "Default uses the model's own setting.", chips("opencodeQuickEffort", [[null, "Default"], ...current.efforts.map((v) => [v, EFFORT_NAMES[v] ?? v])]))] : []),
+                ];
+              })()
+            : [
+                row("Model", "Claude Code writes branch names for new sessions and titles for chats with this model.", chips("quickModel", [["haiku", "Haiku"], ["sonnet", "Sonnet"], ["opus", "Opus"], ["fable", "Fable"]])),
+                row("Effort", "Default uses your Claude setting.", chips("quickEffort", [[null, "Default"], ["low", "Low"], ["medium", "Medium"], ["high", "High"], ["xhigh", "Extra high"], ["max", "Max"]])),
+              ])))
         .child(group("GitHub API",
           ...(this.rate
             ? [["graphql", "GraphQL", "The pull request list, the pull request panel and auto-fix. When fewer than 500 are left, the list refreshes every 30 seconds, and below 100 every 2 minutes."], ["core", "REST", "Most other gh commands."], ["search", "Search", "The reviews list."]]
