@@ -1,0 +1,6 @@
+# Commits that only reformat code. git blame skips them with:
+#   git config blame.ignoreRevsFile .git-blame-ignore-revs
+# GitHub reads this file too.
+
+# Format the mods with oxfmt
+5ccaebe06b127d73f534fb9b81962e824cdb709e

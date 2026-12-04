@@ -1,2 +1,5 @@
 gpui-kit.d.ts
 jsconfig.json
+
+# Dev tools from npm install.
+node_modules/

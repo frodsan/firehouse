@@ -18,6 +18,8 @@ This repo is public. Everything in it, including commit messages, is published.
 
 After you change a file in `mods/`, and after a pull that changes one, run `dev/install.sh --sync`. It copies the mods into `~/.config/herdr-app/mods`, and Herdr reloads them. It also merges the Firehouse keys into `~/.config/herdr-app/keys.json`. Edit the mods only in this repo, because the sync overwrites the copies. Then run `herdr-app check ~/.config/herdr-app/mods/<mod>` and look for "check passed". `node --check` misses QuickJS parse errors.
 
+Before each commit that changes `mods/`, run `npm run format`, then `npm run check`. oxfmt formats the mods at a line length of 120, and oxlint lints them. Run `npm install` once to get both. They are dev tools only: Herdr runs the mods as plain JavaScript and never reads `package.json` or `node_modules/`. A commit that only reformats goes in `.git-blame-ignore-revs`, so `git blame` skips it.
+
 ## Version
 
 The version is in `VERSION`, and the changes are in `CHANGELOG.md`. Both install into `~/.config/herdr-app/firehouse/`, where the mods read them. The sessions mod shows a "What's new" dialog when the version goes up.
