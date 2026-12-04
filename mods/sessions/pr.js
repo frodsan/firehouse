@@ -173,15 +173,13 @@ async function fetchStatus(cwd) {
               mine: Boolean(g.viewerHasReacted),
             })),
             bot: first.author?.__typename === "Bot",
-            thread: thread.comments.nodes
-              .slice(1)
-              .map((c) => ({
-                id: c.id,
-                author: c.author?.login ?? "ghost",
-                bot: c.author?.__typename === "Bot",
-                body: c.body ?? "",
-                createdAt: c.createdAt,
-              })),
+            thread: thread.comments.nodes.slice(1).map((c) => ({
+              id: c.id,
+              author: c.author?.login ?? "ghost",
+              bot: c.author?.__typename === "Bot",
+              body: c.body ?? "",
+              createdAt: c.createdAt,
+            })),
           },
         ];
       })
