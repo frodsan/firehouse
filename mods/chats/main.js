@@ -1,6 +1,6 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { spaces, panes, run, exec, theme, shared, setShared, nextCommand, home, props, openOverlay, hc } from "herdr";
+import { spaces, panes, run, exec, theme, shared, setShared, nextCommand, props, openOverlay, hc } from "herdr";
 
 import { AGENTS, defaultAgent, isAgentPane, quickAsk } from "./agents.js";
 import {
@@ -10,7 +10,6 @@ import {
   durationLabel,
   ago,
   cut,
-  userMessageText,
   plainText,
   titleFromAnswer,
   confirmHeight,
@@ -37,11 +36,11 @@ import {
   announceChange,
   lastChange,
 } from "./store.js";
+import { conversationsOf, conversationsFor } from "./conversations.js";
+import { shellRun } from "./shell.js";
 
 // A chat runs the agent it started with, saved as agent in chats.json. A chat without one is a Claude Code one.
-const chatAgent = (meta) => AGENTS[meta?.agent] ?? AGENTS.claude;
 const newChatAgent = () => AGENTS[defaultAgent((shared("firehouse.settings") ?? {}).codingAgent)];
-const CHATS_PROJECT = () => `${home()}/.claude/projects/${CHATS_CWD().replace(/[^A-Za-z0-9]/g, "-")}`;
 
 function claudePane(s, ps) {
   const tabs = new Set((s.tabs ?? []).map((t) => t.id));
@@ -57,28 +56,12 @@ const keepLabel = () => durationLabel(keepDays());
 const claudeRunning = (p) => isAgentPane(p) || p.status != null;
 
 async function trashChat(id) {
-  const chats = await readChats();
-  // opencode keeps its own sessions, so its chat is deleted there. It has no Trash.
-  if (chats[id]?.agent === "opencode") {
-    await shellRun('opencode session delete "$1" >/dev/null 2>&1', [id]).catch(() => null);
-  } else {
-    const script =
-      'mkdir -p "$HOME/.Trash" && for p in "$1/$2.jsonl" "$1/$2"; do [ -e "$p" ] && mv "$p" "$HOME/.Trash/chat-$(basename "$p")-$3"; done; true';
-    await exec("sh", ["-c", script, "sh", CHATS_PROJECT(), id, String(Date.now())]).catch(() => null);
-  }
+  await conversationsOf((await readChats())[id]).remove(id);
   await forgetChat(id);
 }
 
 const TITLE_PROMPT =
   "You name chat conversations. Reply with only a title of 3 to 6 words, in sentence case, that says what this first message asks about. No quotes, no trailing period, nothing else.";
-
-async function shellRun(script, args) {
-  const shell = await exec("sh", [
-    "-c",
-    "dscl . -read \"/Users/$USER\" UserShell 2>/dev/null | awk '{print $2}'",
-  ]).catch(() => null);
-  return exec(shell?.stdout.trim() || "/bin/zsh", ["-ilc", script, "sh", ...args]);
-}
 
 async function firstStartSinceBoot(key) {
   const r = await exec("sysctl", ["-n", "kern.boottime"]).catch(() => null);
@@ -141,14 +124,9 @@ export default class Chats extends View {
       const tabs = new Set(space.tabs.map((tab) => tab.id));
       const own = ps.filter((p) => tabs.has(p.tab));
       if (own.some(claudeRunning) || own.length !== 1 || !own[0].terminal) continue;
-      const meta = await readChats();
-      const agent = chatAgent(meta[chat]);
-      const stored =
-        agent.id === "opencode" ||
-        (await exec("test", ["-f", `${CHATS_PROJECT()}/${chat}.jsonl`])
-          .then((r) => r.code === 0)
-          .catch(() => false));
-      if (stored) hc(["send", own[0].terminal, agent.resume(chat).join(" ")]);
+      const conversations = conversationsOf((await readChats())[chat]);
+      if (await conversations.exists(chat))
+        hc(["send", own[0].terminal, (await conversations.openArgv(chat)).join(" ")]);
     }
   }
 
@@ -158,15 +136,9 @@ export default class Chats extends View {
     try {
       const meta = await readChats();
       for (const [id, m] of Object.entries(meta)) {
-        if (m.titled || m.archivedAt || m.agent === "opencode") continue;
-        const first = await exec("sh", [
-          "-c",
-          'head -c 400000 "$1" 2>/dev/null | grep -m1 -F "$2"',
-          "sh",
-          `${CHATS_PROJECT()}/${id}.jsonl`,
-          '"type":"user"',
-        ]).catch(() => null);
-        const text = plainText(userMessageText(first?.stdout));
+        const conversations = conversationsOf(m);
+        if (m.titled || m.archivedAt || conversations.titlesItself) continue;
+        const text = plainText(await conversations.firstMessage(id));
         if (!text) continue;
         const answer = await quickAsk(
           AGENTS.claude,
@@ -265,26 +237,19 @@ export default class Chats extends View {
     try {
       await ensureChatsFolder();
       let meta = await readChats();
-      const names = {};
-      const r = await exec("sh", [
-        "-c",
-        'cd "$1" 2>/dev/null && for f in *.jsonl; do [ -f "$f" ] && printf "%s %s\n" "$(date -r "$f" +%s)" "$f"; done',
-        "sh",
-        CHATS_PROJECT(),
-      ]).catch(() => null);
-      const files = (r?.stdout ?? "")
-        .split("\n")
-        .filter(Boolean)
-        .map((line) => {
-          const [at, file] = line.split(" ");
-          return { id: file.replace(/\.jsonl$/, ""), at: Number(at) * 1000 };
-        });
+      const found = {};
+      for (const agentId of new Set(["claude", ...Object.values(meta).map((m) => m.agent ?? "claude")])) {
+        found[agentId] = await conversationsFor(agentId).list();
+      }
+
+      // A chat whose space is open but whose file is gone takes the newest file made after it that no chat has.
+      const files = found.claude;
       const live = new Set(spaces().map((sp) => sp.id));
       const stored = new Set(files.map((x) => x.id));
       const claimed = new Set(Object.keys(meta));
       const moves = [];
       const orphans = Object.entries(meta)
-        .filter(([id, m]) => m.agent !== "opencode" && !stored.has(id) && m.createdAt && live.has(spaceOf(id)))
+        .filter(([id, m]) => conversationsOf(m).idsMove && !stored.has(id) && m.createdAt && live.has(spaceOf(id)))
         .sort((a, b) => b[1].createdAt - a[1].createdAt);
       for (const [id, m] of orphans) {
         const file = files.filter((f) => !claimed.has(f.id) && f.at >= m.createdAt).sort((a, b) => b.at - a.at)[0];
@@ -293,70 +258,32 @@ export default class Chats extends View {
         moves.push([id, file.id]);
       }
       if (moves.length) meta = await moveChats(moves);
-      let changed = false;
-      for (const file of files) {
-        if (meta[file.id]?.name && meta[file.id].name !== "New chat") continue;
-        const path = `${CHATS_PROJECT()}/${file.id}.jsonl`;
-        const title = await exec("sh", ["-c", 'grep -F "$2" "$1" | tail -1', "sh", path, '"type":"ai-title"']).catch(
-          () => null,
-        );
-        let text = "";
-        try {
-          text = JSON.parse(title?.stdout ?? "").aiTitle ?? "";
-        } catch {}
-        if (!text) {
-          const first = await exec("sh", [
-            "-c",
-            'head -c 400000 "$1" | grep -m1 -F "$2"',
-            "sh",
-            path,
-            '"type":"user"',
-          ]).catch(() => null);
-          text = userMessageText(first?.stdout);
-        }
-        text = plainText(text);
-        if (!text) continue;
-        names[file.id] = cut(text);
-        changed = true;
+
+      // Claude Code's conversations show even without an entry. Other agents' only for chats Firehouse made.
+      const shown = Object.entries(found).flatMap(([agentId, list]) =>
+        list.filter((c) => agentId === "claude" || meta[c.id]).map((c) => ({ ...c, agentId })),
+      );
+
+      const names = {};
+      for (const c of shown) {
+        if (meta[c.id]?.name && meta[c.id].name !== "New chat") continue;
+        const text = plainText(c.title ?? (await conversationsFor(c.agentId).title(c.id)));
+        if (text) names[c.id] = cut(text);
       }
-      if (changed) meta = await saveNames(names);
+      if (Object.keys(names).length) meta = await saveNames(names);
       for (const [id, spaceId] of Object.entries(spaceLinks())) {
         const name = meta[id]?.name;
         const space = spaces().find((sp) => sp.id === spaceId);
         if (space?.name === "New chat" && name && name !== "New chat") run("space.rename", { id: spaceId, name });
       }
-      // opencode chats: their titles and times come from opencode's own sessions in the chats folder.
-      if (Object.values(meta).some((m) => m.agent === "opencode")) {
-        const r2 = await shellRun('cd "$1" && opencode session list --format json -n 200', [CHATS_CWD()]).catch(
-          () => null,
-        );
-        let list = [];
-        try {
-          list = r2?.code === 0 ? JSON.parse(r2.stdout) : [];
-        } catch {}
-        const named = {};
-        for (const sess of list) {
-          const m = meta[sess.id];
-          if (!m || m.agent !== "opencode") continue;
-          m.updatedAt = sess.updated ?? m.updatedAt;
-          if (sess.title && (!m.name || m.name === "New chat")) named[sess.id] = cut(sess.title);
-        }
-        if (Object.keys(named).length) meta = await saveNames(named);
-        for (const [id, spaceId] of Object.entries(spaceLinks())) {
-          const space = spaces().find((sp) => sp.id === spaceId);
-          if (named[id] && space?.name === "New chat") run("space.rename", { id: spaceId, name: named[id] });
-        }
-      }
-      const ids = new Set(files.map((x) => x.id));
-      const fresh = Object.entries(meta)
-        .filter(([id]) => !ids.has(id))
-        .map(([id, m]) => ({ id, at: m.updatedAt ?? m.createdAt ?? 0 }));
-      this.chats = [...files, ...fresh]
-        .map((x) => ({
-          id: x.id,
-          at: x.at,
-          name: meta[x.id]?.name ?? "New chat",
-          archivedAt: meta[x.id]?.archivedAt ?? null,
+
+      const lastUsed = Object.fromEntries(shown.map((c) => [c.id, c.at]));
+      this.chats = [...new Set([...Object.keys(lastUsed), ...Object.keys(meta)])]
+        .map((id) => ({
+          id,
+          at: lastUsed[id] ?? meta[id]?.updatedAt ?? meta[id]?.createdAt ?? 0,
+          name: meta[id]?.name ?? "New chat",
+          archivedAt: meta[id]?.archivedAt ?? null,
         }))
         .sort((a, b) => b.at - a.at);
     } finally {
@@ -374,20 +301,9 @@ export default class Chats extends View {
     const existing = spaces().find((sp) => sp.id === spaceId);
     if (existing) return run("space.select", { id: existing.id });
     await ensureChatsFolder();
-    const meta = await readChats();
-    const agent = chatAgent(meta[chat.id]);
     queueOpen(chat.name, chat.id);
-    // opencode creates the session with this ID the first time, and resumes it after that.
-    if (agent.id === "opencode")
-      return run("space.new", { name: chat.name, folder: CHATS_CWD(), argv: agent.resume(chat.id) });
-    const stored = await exec("test", ["-f", `${CHATS_PROJECT()}/${chat.id}.jsonl`])
-      .then((r) => r.code === 0)
-      .catch(() => false);
-    run("space.new", {
-      name: chat.name,
-      folder: CHATS_CWD(),
-      argv: stored ? agent.resume(chat.id) : ["claude", "--session-id", chat.id],
-    });
+    const conversations = conversationsOf((await readChats())[chat.id]);
+    run("space.new", { name: chat.name, folder: CHATS_CWD(), argv: await conversations.openArgv(chat.id) });
   }
 
   confirmRemove(chat) {
