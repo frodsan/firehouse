@@ -23,6 +23,7 @@ Read ~/.config/herdr-app/AGENTS.md, then add this layout from its latest release
 
 ### Bug fixes
 
+- Fix: "Approvals" shows every current reviewer, also for pinned and recently reviewed pull requests, and updates after you add one.
 - Fix: outside merge hours, a pinned pull request says when it queues or merges, like "Monday at 8:00", not only the hour.
 - Fix: a reaction in a review shows at once. Posting, resolving or a new commit no longer reloads the whole view.
 

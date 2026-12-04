@@ -32,6 +32,8 @@ const COMMENTS_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
     commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { nodes { __typename ... on CheckRun { name status conclusion detailsUrl startedAt completedAt checkSuite { workflowRun { workflow { name } } } } ... on StatusContext { context state targetUrl } } } } } } }
     reviews(states: PENDING, first: 1) { nodes { id comments { totalCount } } }
     suggestedReviewers { reviewer { login } }
+    latestReviews(first: 20) { nodes { state author { __typename login } onBehalfOf(first: 5) { nodes { slug name } } } }
+    reviewRequests(first: 20) { nodes { asCodeOwner requestedReviewer { ... on User { login } ... on Bot { login } ... on Team { slug name } } } }
     reviewThreads(first: 100) { nodes { id isResolved isOutdated path line diffSide comments(first: 50) { nodes { id url state author { __typename login } body createdAt reactionGroups { content viewerHasReacted reactors { totalCount } } } } } }
     timelineItems(last: 60, itemTypes: [PULL_REQUEST_REVIEW, ISSUE_COMMENT]) {
       nodes {
@@ -54,6 +56,9 @@ const snoozedUntil = (pr) => {
 };
 const isSnoozed = (pr) => snoozedUntil(pr) > 0;
 const isBot = (author) => author?.__typename === "Bot";
+// The latest review of each person, and the open review requests, from a pull request node.
+const reviewsOf = (n) => (n?.latestReviews?.nodes ?? []).map((v) => ({ state: v.state, author: v.author?.login ?? "ghost", bot: isBot(v.author), teams: (v.onBehalfOf?.nodes ?? []).map((t) => ({ slug: t.slug, name: t.name })) }));
+const requestsOf = (n) => (n?.reviewRequests?.nodes ?? []).map((q) => ({ name: q.requestedReviewer?.login ?? (q.requestedReviewer?.slug ? `team ${q.requestedReviewer.slug}` : null), owner: Boolean(q.asCodeOwner), team: q.requestedReviewer?.slug ? { slug: q.requestedReviewer.slug, name: q.requestedReviewer.name } : null })).filter((q) => q.name);
 // Watched PRs stay in a Watching section until they merge or close. Each entry is
 // { pr, at, state, merge, job, remove }. merge is null, "pending", "queue", "auto" or "disable".
 // The menus only set flags. The watch copy makes every gh call, because a menu closes before an await ends.
@@ -425,8 +430,8 @@ export default class Reviews extends View {
           additions: n.additions, deletions: n.deletions, changedFiles: n.changedFiles, headRefName: n.headRefName, baseRefName: n.baseRefName,
           headRefOid: n.headRefOid, reviewDecision: n.reviewDecision, author: n.author?.login ?? "ghost", authorName: n.author?.name || null,
           repo: n.repository.nameWithOwner,
-          reviews: n.latestReviews.nodes.map((v) => ({ state: v.state, author: v.author?.login ?? "ghost", bot: isBot(v.author), teams: (v.onBehalfOf?.nodes ?? []).map((t) => ({ slug: t.slug, name: t.name })) })),
-          requested: (n.reviewRequests?.nodes ?? []).map((q) => ({ name: q.requestedReviewer?.login ?? (q.requestedReviewer?.slug ? `team ${q.requestedReviewer.slug}` : null), owner: Boolean(q.asCodeOwner), team: q.requestedReviewer?.slug ? { slug: q.requestedReviewer.slug, name: q.requestedReviewer.name } : null })).filter((q) => q.name),
+          reviews: reviewsOf(n),
+          requested: requestsOf(n),
           ci: n.commits.nodes[0]?.commit.statusCheckRollup?.state ?? null,
         }));
         // GitHub's search can lag: a pull request you just reviewed may still show as asking you. With no open
@@ -739,7 +744,7 @@ export default class Reviews extends View {
           const owners = ownersOf(rules, file.filename);
           return { ...file, owners, mine: owners.some((o) => me.mine.has(o)), viewed: viewed.states[file.filename] === "VIEWED", threads: threads.filter((th) => th.path === file.filename) };
         });
-        this.details[key] = { files: list, hasRules: rules.length > 0, activity, checks, threads, prId: viewed.id, pending: data?.reviews?.nodes?.[0] ? { id: data.reviews.nodes[0].id, count: data.reviews.nodes[0].comments?.totalCount ?? 0 } : null, loadedComments: Boolean(data), suggested: (data?.suggestedReviewers ?? []).map((x) => x.reviewer?.login).filter(Boolean) };
+        this.details[key] = { files: list, hasRules: rules.length > 0, activity, checks, threads, prId: viewed.id, pending: data?.reviews?.nodes?.[0] ? { id: data.reviews.nodes[0].id, count: data.reviews.nodes[0].comments?.totalCount ?? 0 } : null, loadedComments: Boolean(data), reviews: data ? reviewsOf(data) : null, requested: data ? requestsOf(data) : null, suggested: (data?.suggestedReviewers ?? []).map((x) => x.reviewer?.login).filter(Boolean) };
       } catch (error) {
         this.details[key] = previous ? { ...previous, stale: false } : { error: String(error.message ?? error) };
       }
@@ -1058,7 +1063,9 @@ export default class Reviews extends View {
     const open = threads.filter((th) => !th.resolved).length;
     const threadNote = !ready ? "Loading…" : !threads.length ? "None" : open ? `${open} unresolved` : "All resolved";
     const rule = this.ruleFor(pr, cx);
-    const people = (pr.reviews ?? []).filter((r) => !r.bot);
+    // The reviewers come from the details, loaded fresh with the view. The saved copy stands in until then.
+    const live = { ...pr, reviews: details?.reviews ?? pr.reviews, requested: details?.requested ?? pr.requested };
+    const people = (live.reviews ?? []).filter((r) => !r.bot);
     const approved = people.filter((r) => r.state === "APPROVED").length;
     const changes = people.filter((r) => r.state === "CHANGES_REQUESTED").length;
     const need = rule.approvals ?? 0;
@@ -1070,7 +1077,7 @@ export default class Reviews extends View {
       .child(card("comments", "Comments", threadNote, null, segments([[threads.length - open, t.done], [open, t.dim]]), () => { this.tab = "files"; localStorage.setItem("tab", "files"); this.fileFilter = open ? "unresolved" : this.fileFilter; this.toggled = new Set(); }, threads.length ? `${threads.length - open} resolved, ${open} unresolved` : null))
       .child(div().w(1).h_full().flex_none().bg(t.border))
       .child(card("approvals", "Approvals", approvalNote, changes ? t.blocked : null, segments([[approved, t.done], [changes, t.blocked], [missing, t.dim]]), () => { this.approvalsOpen = !this.approvalsOpen; }));
-    const panel = this.reviewersPanel(t, pr, cx, details);
+    const panel = this.reviewersPanel(t, live, cx, details);
     return v_flex().rounded(10).border_1().border_color(t.border).overflow_hidden()
       .child(bar)
       .when(Boolean(this.approvalsOpen), (el) => el.child(div().h(1).bg(t.border)).child(panel));
@@ -1236,6 +1243,7 @@ export default class Reviews extends View {
         return;
       }
       notify({ title: `Asked ${clean} for a review`, level: "success", timeout: 3000 });
+      this.reload(pr);
       this.reviewerInput.set_value("");
       this.reviewerMatches = null;
       const entry = team ? { name: `team ${team}`, owner: false, team: { slug: team, name: null } } : { name: clean, owner: false, team: null };
@@ -1252,6 +1260,7 @@ export default class Reviews extends View {
       const r = await exec("gh", ["api", "-X", "POST", `repos/${pr.repo}/pulls/${pr.number}/requested_reviewers`, "-f", `reviewers[]=${login}`]).catch(() => null);
       if (r?.code !== 0) { notify({ title: `Could not ask ${login} again`, body: (r?.stderr ?? "").trim().split("\n").pop() || "GitHub refused the request.", level: "error" }); return; }
       notify({ title: `Asked ${login} for a review`, level: "success", timeout: 3000 });
+      this.reload(pr);
       const list = shared("reviews.list");
       if (list?.items) setShared("reviews.list", { ...list, items: list.items.map((p) => p.url === pr.url ? { ...p, requested: [...(p.requested ?? []), { name: login, owner: false, team: null }] } : p) });
       setShared("reviews.refresh", Date.now());
