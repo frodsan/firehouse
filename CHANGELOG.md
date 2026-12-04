@@ -16,7 +16,7 @@ Read ~/.config/herdr-app/AGENTS.md, then add this layout from its latest release
 
 ### Enhancements
 
-- In a review, the buttons sit next to the author line, so a long title has the whole width.
+- In a review, a long title gets a smaller font, and a very long one ends in "…", with the full title on hover.
 
 ### Bug fixes
 
