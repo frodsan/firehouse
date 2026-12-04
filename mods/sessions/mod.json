@@ -2,8 +2,23 @@
   "place": "none",
   "title": "Sessions",
   "palette": [
-    { "title": "Welcome to Firehouse", "command": "sessions.welcome", "group": "Firehouse", "words": "setup tools intro onboarding" },
-    { "title": "What's new in Firehouse", "command": "sessions.whats-new", "group": "Firehouse", "words": "changelog release version" },
-    { "title": "Update Firehouse", "command": "sessions.update", "group": "Firehouse", "words": "upgrade release version check" }
+    {
+      "title": "Welcome to Firehouse",
+      "command": "sessions.welcome",
+      "group": "Firehouse",
+      "words": "setup tools intro onboarding"
+    },
+    {
+      "title": "What's new in Firehouse",
+      "command": "sessions.whats-new",
+      "group": "Firehouse",
+      "words": "changelog release version"
+    },
+    {
+      "title": "Update Firehouse",
+      "command": "sessions.update",
+      "group": "Firehouse",
+      "words": "upgrade release version check"
+    }
   ]
 }

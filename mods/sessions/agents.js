@@ -42,14 +42,23 @@ export const AGENTS = {
       "claude",
       ...(model ? ["--model", model] : []),
       ...(effort ? ["--effort", effort] : []),
-      "--permission-mode", mode || "auto",
+      "--permission-mode",
+      mode || "auto",
       ...(note ? ["--append-system-prompt", note] : []),
     ],
-    resume: (id, note = null) => ["claude", ...(id ? ["--resume", id] : []), ...(note ? ["--append-system-prompt", note] : [])],
+    resume: (id, note = null) => [
+      "claude",
+      ...(id ? ["--resume", id] : []),
+      ...(note ? ["--append-system-prompt", note] : []),
+    ],
     // How a skill is called in a message: /firehouse-pr-fix.
     skill: (name) => `/${name}`,
     // A one-shot question for a short answer, such as a branch name, in a login shell.
-    quick: (prompt, flags) => ({ script: 'claude -p "$@" < /dev/null', args: [...flags, prompt], read: (out) => out.trim() }),
+    quick: (prompt, flags) => ({
+      script: 'claude -p "$@" < /dev/null',
+      args: [...flags, prompt],
+      read: (out) => out.trim(),
+    }),
     // Claude Code makes its own conversation ID, which Firehouse finds afterwards in ~/.claude/projects.
     newSessionId: () => null,
   },
@@ -64,12 +73,17 @@ export const AGENTS = {
     // script first creates the session through opencode's API, with them, by running SESSION_SCRIPT in the session's
     // folder, then opens it. Auto mode is --auto, which approves what the config does not deny. Other modes use
     // opencode's own rules.
-    start: ({ mode, session }) => ["opencode", ...(mode === "auto" ? ["--auto"] : []), ...(session ? ["--session", session] : [])],
+    start: ({ mode, session }) => [
+      "opencode",
+      ...(mode === "auto" ? ["--auto"] : []),
+      ...(session ? ["--session", session] : []),
+    ],
     // The command the start script runs first, in the session's folder: SESSION_SCRIPT with the session ID, the model
     // as provider/model, the effort and the path of a file with the note. Empty when there is nothing to set.
-    setup: ({ script, session, model, effort, notePath }) => (session && (model || notePath)
-      ? ["sh", script, session, model || "", model ? effort || "" : "", notePath || ""].map(shellQuote).join(" ")
-      : ""),
+    setup: ({ script, session, model, effort, notePath }) =>
+      session && (model || notePath)
+        ? ["sh", script, session, model || "", model ? effort || "" : "", notePath || ""].map(shellQuote).join(" ")
+        : "",
     resume: (id) => ["opencode", ...(id ? ["--session", id] : [])],
     skill: (name) => `@${name}`,
     // opencode run takes the model as provider/model#effort. It answers with one JSON event per line. The answer is the text of the text events. The run
@@ -77,8 +91,20 @@ export const AGENTS = {
     quick: (prompt, flags) => ({
       script: 'opencode run --archived --format json "$@" < /dev/null',
       args: [...flags, prompt],
-      read: (out) => out.split("\n").map((line) => { try { return JSON.parse(line); } catch { return null; } })
-        .filter((e) => e?.type === "text").map((e) => e.part?.text ?? "").join("").trim(),
+      read: (out) =>
+        out
+          .split("\n")
+          .map((line) => {
+            try {
+              return JSON.parse(line);
+            } catch {
+              return null;
+            }
+          })
+          .filter((e) => e?.type === "text")
+          .map((e) => e.part?.text ?? "")
+          .join("")
+          .trim(),
       session: (out) => out.match(/"sessionID":"([^"]+)"/)?.[1] ?? null,
     }),
     // opencode creates a session with the ID it is given, so Firehouse picks it and knows it from the start.
