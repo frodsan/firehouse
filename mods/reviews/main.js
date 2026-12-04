@@ -12,18 +12,19 @@ const refreshMs = () => (conf().reviewsRefreshMinutes ?? 5) * 60000;
 // Same rule as the sessions mod: merge when ready queues pull requests only within the Firehouse merge hours.
 const inMergeHours = () => { const now = new Date(); const h = now.getHours(); if ((conf().mergeWeekdays ?? true) && (now.getDay() === 0 || now.getDay() === 6)) return false; return h >= (conf().mergeFromHour ?? 8) && h < (conf().mergeToHour ?? 17); };
 
+// Pull requests that ask for your review, and, in a second search, those assigned to you that you did not open.
 const REVIEWS_QUERY = `query {
   viewer { login }
-  search(query: "is:pr is:open archived:false user-review-requested:@me sort:updated-desc", type: ISSUE, first: 50) {
-    nodes { ... on PullRequest {
-      number title url isDraft createdAt updatedAt body additions deletions changedFiles headRefName baseRefName headRefOid reviewDecision
-      author { login ... on User { name } }
-      repository { nameWithOwner }
-      latestReviews(first: 20) { nodes { state author { __typename login } onBehalfOf(first: 5) { nodes { slug name } } } }
-      reviewRequests(first: 20) { nodes { asCodeOwner requestedReviewer { ... on User { login } ... on Bot { login } ... on Team { slug name } } } }
-      commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
-    } }
-  }
+  search(query: "is:pr is:open archived:false user-review-requested:@me sort:updated-desc", type: ISSUE, first: 50) { nodes { ...listed } }
+  assigned: search(query: "is:pr is:open archived:false assignee:@me -author:@me sort:updated-desc", type: ISSUE, first: 30) { nodes { ...listed } }
+}
+fragment listed on PullRequest {
+  number title url isDraft createdAt updatedAt body additions deletions changedFiles headRefName baseRefName headRefOid reviewDecision
+  author { login ... on User { name } }
+  repository { nameWithOwner }
+  latestReviews(first: 20) { nodes { state author { __typename login } onBehalfOf(first: 5) { nodes { slug name } } } }
+  reviewRequests(first: 20) { nodes { asCodeOwner requestedReviewer { ... on User { login } ... on Bot { login } ... on Team { slug name } } } }
+  commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
 }`;
 
 const COMMENTS_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
@@ -221,9 +222,10 @@ function linkRefs(markdown, repo) {
 // After the review of `url`, the next one to show: the one after it, or the first when it was last.
 function nextWaiting(url) {
   const settled = settledReviews();
-  const listed = items().filter((pr) => !settled[pr.url] && !isSnoozed(pr) && !pr.isDraft);
+  const listed = items().filter((pr) => !settled[pr.url] && !isSnoozed(pr) && (!pr.isDraft || pr.assigned));
   const waiting = [...listed, ...inProgress().filter((p) => p.replied && !listed.some((pr) => pr.url === p.url))];
-  const ordered = waiting.map((pr, i) => ({ pr, i })).sort((a, b) => base(a.pr.repo).localeCompare(base(b.pr.repo), undefined, { sensitivity: "base" }) || a.i - b.i).map((e) => e.pr);
+  // Assigned to you comes first, as in the list.
+  const ordered = waiting.map((pr, i) => ({ pr, i })).sort((a, b) => Number(Boolean(b.pr.assigned)) - Number(Boolean(a.pr.assigned)) || base(a.pr.repo).localeCompare(base(b.pr.repo), undefined, { sensitivity: "base" }) || a.i - b.i).map((e) => e.pr);
   const at = ordered.findIndex((pr) => pr.url === url);
   const rest = ordered.filter((pr) => pr.url !== url);
   if (!rest.length) return null;
@@ -368,7 +370,10 @@ export default class Reviews extends View {
         }
         const parsed = JSON.parse(r.stdout).data ?? {};
         const me = parsed.viewer?.login ?? null;
-        const found = (parsed.search?.nodes ?? []).filter((n) => n?.url).map((n) => ({
+        const assignedUrls = new Set((parsed.assigned?.nodes ?? []).filter((n) => n?.url).map((n) => n.url));
+        const nodes = [...(parsed.search?.nodes ?? []), ...(parsed.assigned?.nodes ?? [])].filter((n, i, all) => n?.url && all.findIndex((x) => x?.url === n.url) === i);
+        const found = nodes.map((n) => ({
+          assigned: assignedUrls.has(n.url),
           number: n.number, title: n.title, url: n.url, isDraft: n.isDraft, createdAt: n.createdAt, updatedAt: n.updatedAt, body: n.body,
           additions: n.additions, deletions: n.deletions, changedFiles: n.changedFiles, headRefName: n.headRefName, baseRefName: n.baseRefName,
           headRefOid: n.headRefOid, reviewDecision: n.reviewDecision, author: n.author?.login ?? "ghost", authorName: n.author?.name || null,
@@ -395,7 +400,7 @@ export default class Reviews extends View {
           gone.forEach((pr, i) => {
             const node = found[`r${i}`] ?? {};
             const mine = node.viewerLatestReview?.state;
-            const reason = node.state === "MERGED" ? "merged" : node.state === "CLOSED" ? "closed" : mine === "APPROVED" ? "approved" : mine === "CHANGES_REQUESTED" ? "changes requested" : mine === "COMMENTED" ? "commented" : "no longer requested";
+            const reason = node.state === "MERGED" ? "merged" : node.state === "CLOSED" ? "closed" : mine === "APPROVED" ? "approved" : mine === "CHANGES_REQUESTED" ? "changes requested" : mine === "COMMENTED" ? "commented" : pr.assigned ? "unassigned" : "no longer requested";
             settled[pr.url] = { pr, reason, at: fetchedAt };
           });
         }
@@ -531,9 +536,11 @@ export default class Reviews extends View {
     const open = live.filter((pr) => !isSnoozed(pr));
     // Drafts sit in their own folded group, so the main list and its count show only pull requests ready for review.
     const progress = inProgress().filter((p) => !open.some((pr) => pr.url === p.url));
-    const waiting = [...open.filter((pr) => !pr.isDraft), ...progress.filter((p) => p.replied)];
+    // Assigned to you has its own group at the top, drafts too: an assignment asks you directly.
+    const assigned = open.filter((pr) => pr.assigned);
+    const waiting = [...open.filter((pr) => !pr.isDraft && !pr.assigned), ...progress.filter((p) => p.replied)];
     const awaiting = progress.filter((p) => !p.replied);
-    const drafts = open.filter((pr) => pr.isDraft);
+    const drafts = open.filter((pr) => pr.isDraft && !pr.assigned);
     const sleeping = live.filter(isSnoozed).sort((a, b) => snoozedUntil(a) - snoozedUntil(b));
     const done = Object.values(settled).filter((e) => e.reason !== "commented" && !watchEntry(e.pr.url) && Date.now() - e.at < settledMs()).sort((a, b) => b.at - a.at);
     const following = Object.values(watched()).filter((e) => !e.remove && !live.some((pr) => pr.url === e.pr.url)).sort((a, b) => a.at - b.at);
@@ -549,7 +556,7 @@ export default class Reviews extends View {
         .child(svg(ICON(pr.isDraft ? "pr-draft" : "pr-open")).size(13).flex_none().text_color(pr.isDraft ? t.dim : t.done))
         .child(v_flex().flex_1().min_w(0)
           .child(div().truncate().text_size(13).text_color(t.foreground).child(pr.title))
-          .child(div().truncate().text_size(11).text_color(t.dim).child(isSnoozed(pr) ? `${base(pr.repo)}#${pr.number} · until ${when(snoozedUntil(pr))}` : `${grouped ? "" : base(pr.repo)}#${pr.number} · @${pr.author} · ${pr.inProgress ? (pr.again ? "review again" : pr.replied ? "new reply" : "commented") : ago(pr.updatedAt)}`)));
+          .child(div().truncate().text_size(11).text_color(t.dim).child(isSnoozed(pr) ? `${base(pr.repo)}#${pr.number} · until ${when(snoozedUntil(pr))}` : `${grouped ? "" : base(pr.repo)}#${pr.number} · @${pr.author} · ${pr.isDraft ? "draft · " : ""}${pr.inProgress ? (pr.again ? "review again" : pr.replied ? "new reply" : "commented") : ago(pr.updatedAt)}`)));
     };
     const settledRow = (e) => h_flex().id(`review-settled-${e.pr.url}`).px(8).py(5).gap(8).items_center().rounded(6).cursor_pointer()
       .when(e.pr.url === selected, (el) => el.bg(t.selected)).when(e.pr.url !== selected, (el) => el.hover((st) => st.bg(t.hover)))
@@ -578,16 +585,17 @@ export default class Reviews extends View {
     };
     return v_flex().size_full().min_h(0).bg(t.chrome).text_color(t.foreground)
       .child(h_flex().flex_none().px(14).pt(4).pb(2).gap(8).items_center()
-        .child(div().flex_1().text_size(12.5).font_medium().child(data ? `Reviews · ${waiting.length}` : "Reviews"))
+        .child(div().flex_1().text_size(12.5).font_medium().child(data ? `Reviews · ${waiting.length + assigned.length}` : "Reviews"))
         .child(div().id("reviews-refresh").p(4).rounded(6).text_color(t.dim).cursor_pointer().hover((st) => st.bg(t.hover).text_color(t.foreground)).tooltip(refreshing ? "Refreshing…" : "Refresh")
           .on_click((_e, cx) => { if (!refreshing) { setShared("reviews.refresh", Date.now()); cx.notify(); } })
           .child(refreshing ? svg(SICON("spinner")).size(12).spin(900) : svg(ICON("refresh")).size(12))))
       .when(Boolean(data?.error), (el) => el.child(div().flex_none().px(14).pb(4).text_size(11).text_color(t.blocked).child(data?.error ?? "")))
       .child(v_flex().id("reviews-list").flex_1().min_h(0).px(8).pb(14).gap(2).overflow_y_scrollbar()
         .when(!data, (el) => el.child(div().px(8).py(8).text_size(12.5).text_color(t.dim).child("Asking GitHub…")))
-        .when(Boolean(data) && waiting.length === 0, (el) => el.child(v_flex().px(8).py(8).gap(2)
+        .when(Boolean(data) && waiting.length + assigned.length === 0, (el) => el.child(v_flex().px(8).py(8).gap(2)
           .child(h_flex().gap(6).items_center().text_size(12.5).text_color(t.muted).child(svg(SICON("check")).size(12).text_color(t.done)).child("All caught up"))
           .child(div().pl(18).text_size(11.5).text_color(t.dim).child(`Checked ${ago(new Date(data.at).toISOString())} ago · every ${Math.round(refreshMs() / 60000)} min`))))
+        .children(this.folded("assigned", ICON("user"), "Assigned to you", assigned.map((pr) => row(pr)), t, true))
         .children(this.repoGroups(waiting, row, t))
         .children(this.folded("watching", "mods/workspace-chrome/pin.svg", "Pinned", following.map(watchRow), t, true))
         .children(this.folded("awaiting", SICON("clock"), "Awaiting reply", awaiting.map((pr) => row(pr)), t))
@@ -1734,7 +1742,7 @@ export default class Reviews extends View {
     const data = shared("reviews.list");
     const today = new Date(); today.setHours(0, 0, 0, 0);
     const reviewed = Object.values(settledReviews()).filter((e) => e.at >= today.getTime() && ["approved", "commented", "changes requested"].includes(e.reason)).length;
-    const drafts = items().filter((p) => p.isDraft && !settledReviews()[p.url]).length;
+    const drafts = items().filter((p) => p.isDraft && !p.assigned && !settledReviews()[p.url]).length;
     const watching = Object.values(watched()).filter((e) => !e.remove).length;
     const line = (text) => div().text_size(12.5).text_color(t.muted).child(text);
     return v_flex().flex_1().items_center().justify_center().gap(10).text_color(t.dim)

@@ -11,6 +11,7 @@ Read ~/.config/herdr-app/AGENTS.md, then add this layout from its latest release
 ### New features
 
 - "Files changed" in a review has a search box that filters the files by path.
+- Reviews has an "Assigned to you" group at the top, with the pull requests assigned to you that you did not open, drafts too.
 
 ### Bug fixes
 
