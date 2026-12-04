@@ -1,4 +1,5 @@
 import { div, svg } from "gpui-kit";
+import { agentOf, isAgentPane, forAgent } from "./agents.js";
 import { v_flex, h_flex, TextView, TextareaState, Textarea } from "gpui-base";
 import { spaces, panes, exec, hc, run, theme, shared, setShared, notify, home, window, settings } from "herdr";
 
@@ -190,17 +191,19 @@ export class PullRequestPanel {
     const c = this.current();
     if (!c) return;
     const tabs = new Set(c.s.tabs.map((t) => t.id));
-    const claude = panes().find((p) => tabs.has(p.tab) && p.terminal && (p.program?.key === "claude" || /claude/i.test(p.app ?? "")));
+    const agent = agentOf(c.s.id);
+    const message = forAgent(agent, text);
+    const claude = panes().find((p) => tabs.has(p.tab) && p.terminal && isAgentPane(p));
     if (claude) {
-      hc(["send", claude.terminal, text]).then((r) => {
-        if (r.code !== 0) notify({ title: "Could not send to Claude", body: (r.stderr || r.stdout).trim(), level: "error" });
+      hc(["send", claude.terminal, message]).then((r) => {
+        if (r.code !== 0) notify({ title: `Could not send to ${agent.name}`, body: (r.stderr || r.stdout).trim(), level: "error" });
       });
       run("tab.select", { id: claude.tab });
-      notify({ title: "Sent to Claude", body: text.split("\n")[0], level: "success", timeout: 3000 });
+      notify({ title: `Sent to ${agent.name}`, body: message.split("\n")[0], level: "success", timeout: 3000 });
       return;
     }
     const id = shared("sessions.claude")?.[c.s.id];
-    run("tab.new", { space: c.s.id, folder: c.cwd, argv: id ? ["claude", "--resume", id] : ["claude"], task: text });
+    run("tab.new", { space: c.s.id, folder: c.cwd, argv: agent.resume(id), task: message });
   }
 
   act(label, work, cx) {

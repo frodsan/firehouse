@@ -6,6 +6,12 @@ To update to the latest release, paste this into Claude Code:
 Read ~/.config/herdr-app/AGENTS.md, then add this layout from its latest release: https://github.com/frodsan/firehouse/releases/latest
 ```
 
+## Unreleased
+
+### New features
+
+- Sessions can run opencode as well as Claude Code. "Coding agent" in Firehouse settings picks the default, and the New session dialog can pick the other one for one session. Auto-fix and the PR panel work with both.
+
 ## 0.10.0 · 2026-12-04
 
 ### New features

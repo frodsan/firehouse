@@ -1,6 +1,7 @@
 import { View, div, svg, image } from "gpui-kit";
 import { initBar, renderBar } from "./bar.js";
 import { PullRequestPanel, updateBranchCommand } from "./pr.js";
+import { AGENTS, AGENT_ORDER, defaultAgent, agentOf, setAgentOf, isAgentPane, installedAgents, setInstalledAgents, forAgent, quickAsk } from "./agents.js";
 import { conf, setConf, openSettings, quickFlags, inMergeHours, mergeHoursLabel } from "./config.js";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, TextView } from "gpui-base";
 import { hc, keys, spaces, panes, machines, layout, run, exec, theme, shared, setShared, openOverlay, closeOverlay, props, nextCommand, playSound, readTextFile, writeTextFile, appHome, home, window, pickFolder, notify } from "herdr";
@@ -267,7 +268,6 @@ const base = (path) => (path ?? "").replace(/\/+$/, "").split("/").pop() || "~";
 const byName = (a, b) => a.localeCompare(b, undefined, { sensitivity: "base", numeric: true });
 const map = (key) => shared(key) ?? {};
 const newId = () => Math.random().toString(36).slice(2, 10);
-const CLAUDE = "claude";
 const MODELS = [[null, "Default model"], ["fable", "Fable"], ["opus", "Opus"], ["sonnet", "Sonnet"], ["haiku", "Haiku"]];
 const EFFORTS = [[null, "Default"], ["low", "Low"], ["medium", "Medium"], ["high", "High"], ["xhigh", "Extra high"], ["max", "Max"]];
 const MODES = [["auto", "Auto"], ["plan", "Plan"], ["acceptEdits", "Accept edits"], ["manual", "Manual"]];
@@ -299,8 +299,9 @@ if [ "$WORKTREE" = 1 ] || [ "$WORKTREE" = 2 ]; then
 fi
 TEXT=$(cat "$MESSAGE_FILE" 2>/dev/null)
 rm -f "$MESSAGE_FILE"
-[ -z "$TEXT" ] && exec claude "$@"
-exec claude "$@" "$TEXT"
+[ -z "$TEXT" ] && exec "$@"
+[ -n "$PROMPT_FLAG" ] && exec "$@" "$PROMPT_FLAG" "$TEXT"
+exec "$@" "$TEXT"
 `;
 
 function fallbackSlug(text) {
@@ -341,9 +342,8 @@ const withKey = (text, action) => (keyLabel(action) ? `${text} (${keyLabel(actio
 const WELCOME_TOOLS = [
   ["wt", "command -v wt", "Creates the worktree of each new session.", "brew install worktrunk"],
   ["gh", "gh auth status", "Pull requests, auto-fix and merge when ready.", "brew install gh, then gh auth login"],
-  ["claude", "command -v claude", "Runs in every session.", "npm install -g @anthropic-ai/claude-code"],
-  ["nvim", "command -v nvim", "Files opens Neovim beside Claude.", "brew install neovim ripgrep fd tree-sitter-cli, then git clone https://github.com/LazyVim/starter ~/.config/nvim"],
-  ["lazygit", "command -v lazygit", "Changes opens lazygit beside Claude.", "brew install lazygit"],
+  ["nvim", "command -v nvim", "Files opens Neovim beside the agent.", "brew install neovim ripgrep fd tree-sitter-cli, then git clone https://github.com/LazyVim/starter ~/.config/nvim"],
+  ["lazygit", "command -v lazygit", "Changes opens lazygit beside the agent.", "brew install lazygit"],
 ];
 const WELCOME_SKILLS = ["firehouse-pr-autofix", "firehouse-pr-fix", "firehouse-update-branch", "firehouse-spin-off"];
 const SKILLS_DIR = () => `${home()}/.claude/skills`;
@@ -367,8 +367,8 @@ done
 async function branchSlug(text, folder) {
   const repo = base(folder).toLowerCase().split(/[^a-z0-9]+/);
   try {
-    const r = await shellRun('claude -p "$@" < /dev/null', [...quickFlags(), `${BRANCH_PROMPT}\n\n<request>\n${text.slice(0, 1600)}\n</request>\n\nBranch:`]);
-    const slug = r.code === 0 ? r.stdout.trim().split("\n").pop().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") : "";
+    const answer = await quickAsk(AGENTS[newSessionAgent()], `${BRANCH_PROMPT}\n\n<request>\n${text.slice(0, 1600)}\n</request>\n\nBranch:`, quickFlagsFor(newSessionAgent()), shellRun);
+    const slug = answer ? answer.split("\n").pop().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") : "";
     const words = slug.split("-").filter((w) => w && !repo.includes(w));
     if (words.length && words.length <= 7 && slug.length <= 48) return words.join("-");
   } catch {}
@@ -413,7 +413,14 @@ async function spinOff(req) {
   const previous = spaces().find((sp) => sp.active)?.id ?? null;
   const focus = Boolean(shared("focus.on")) || Boolean(source && map("focus.starred")[source.id]);
   setShared("sessions.pending", [...(shared("sessions.pending") ?? []), { name, section: source ? (map("sessions.membership")[source.id] ?? null) : null, focus, where: `${messagePath}.dir`, at: Date.now() }]);
-  run("space.new", { name, folder: root, machine: source?.machine ?? "", argv: ["env", `HERDR_BASE=${stack}`, "sh", scriptPath, root, branch, messagePath, "1", "--permission-mode", req.mode || "auto", "--append-system-prompt", note] });
+  // The new session uses the agent of the session it comes from.
+  const agent = source ? agentOf(source.id) : AGENTS[newSessionAgent()];
+  const session = agent.newSessionId();
+  // An agent without a separate note, opencode, gets it at the start of the first message.
+  if (agent.id !== "claude") await writeTextFile(messagePath, `${note}\n\n${brief}`, brief);
+  setShared("sessions.pending", (shared("sessions.pending") ?? []).map((p) => (p.where === `${messagePath}.dir` ? { ...p, agent: agent.id, claude: session } : p)));
+  const argv = agent.start({ mode: req.mode || "auto", note: agent.id === "claude" ? note : null, session });
+  run("space.new", { name, folder: root, machine: source?.machine ?? "", argv: ["env", `HERDR_BASE=${stack}`, ...(agent.promptFlag ? [`PROMPT_FLAG=${agent.promptFlag}`] : []), "sh", scriptPath, root, branch, messagePath, "1", ...argv] });
   if (previous) run("space.select", { id: previous });
   autoNotify({ title: `Spun off “${name}”`, body: stack ? `${branch}, stacked on ${stack}` : branch, level: "success", timeout: 5000 });
 }
@@ -422,6 +429,44 @@ const PR_LINK = /https:\/\/github\.com\/([^/\s]+)\/([^/\s]+)\/pull\/(\d+)/;
 function sessionName(text) {
   const line = text.split("\n")[0].trim();
   return line.length > 48 ? `${line.slice(0, 47).trimEnd()}…` : line;
+}
+
+// The agent for new sessions, from the codingAgent setting.
+const newSessionAgent = () => defaultAgent(conf().codingAgent);
+// The flags of a quick question: Claude Code's quick model and effort, or opencode's quick model.
+const quickFlagsFor = (id) => (id === "opencode" ? (conf().opencodeQuickModel || installedAgents().opencodeQuick ? ["--model", conf().opencodeQuickModel || installedAgents().opencodeQuick] : []) : quickFlags());
+// What goes before the start script, so it hands the first message to the agent the way the agent takes it.
+const startArgs = (agent) => (agent.promptFlag ? ["env", `PROMPT_FLAG=${agent.promptFlag}`] : []);
+
+// The conversation of a session in cwd: Claude Code's newest in ~/.claude/projects, or opencode's newest session there.
+async function conversationFor(agentId, cwd) {
+  if (agentId !== "opencode") return latestConversation(cwd);
+  const r = await shellRun('cd "$1" && opencode session list --format json -n 1', [cwd]).catch(() => null);
+  try { return r?.code === 0 ? JSON.parse(r.stdout)[0]?.id ?? null : null; } catch { return null; }
+}
+
+// Deletes a conversation, once nothing uses it.
+async function deleteConversation(agentId, cwd, id) {
+  if (!id) return;
+  if (agentId === "opencode") { await shellRun('opencode session delete "$1" >/dev/null 2>&1', [id]).catch(() => null); return; }
+  const dir = `${home()}/.claude/projects/${cwd.replace(/\/+$/, "").replace(/[^A-Za-z0-9]/g, "-")}`;
+  await exec("rm", ["-rf", `${dir}/${id}.jsonl`, `${dir}/${id}`]).catch(() => null);
+  await exec("rmdir", [dir]).catch(() => null);
+}
+
+// Which agents are installed, checked in a login shell, so the PATH is the one the sessions get. For opencode it also
+// picks a small model for quick questions, from the models it lists.
+async function checkAgents() {
+  const found = {};
+  for (const id of AGENT_ORDER) found[id] = (await shellRun(`command -v ${AGENTS[id].bin} >/dev/null 2>&1`, []).catch(() => null))?.code === 0;
+  if (found.opencode) {
+    const r = await shellRun("opencode models 2>/dev/null", []).catch(() => null);
+    const models = (r?.stdout ?? "").split("\n").map((m) => m.trim()).filter(Boolean);
+    found.opencodeModels = models;
+    found.opencodeQuick = [...models].reverse().find((m) => /haiku|mini|flash|small|lite/i.test(m)) ?? null;
+  }
+  setInstalledAgents(found);
+  return found;
 }
 
 async function latestConversation(cwd) {
@@ -474,11 +519,7 @@ async function cleanUpSettled(entry, force = false) {
   if (entry.claude && cwd) {
     const live = map("sessions.claude");
     const inUse = spaces().some((sp) => live[sp.id] === entry.claude) || allSettled().some((other) => other.key !== entry.key && other.claude === entry.claude && !expired(other));
-    if (!inUse) {
-      const dir = `${home()}/.claude/projects/${cwd.replace(/[^A-Za-z0-9]/g, "-")}`;
-      await exec("rm", ["-rf", `${dir}/${entry.claude}.jsonl`, `${dir}/${entry.claude}`]);
-      await exec("rmdir", [dir]).catch(() => null);
-    }
+    if (!inUse) await deleteConversation(entry.agent ?? "claude", cwd, entry.claude);
   }
   return null;
 }
@@ -585,16 +626,18 @@ function request(job) {
 }
 
 async function settleSession(entry) {
-  const claude = map("sessions.claude")[entry.id] ?? (await latestConversation(entry.cwd));
+  const agent = agentOf(entry.id);
+  const claude = map("sessions.claude")[entry.id] ?? (await conversationFor(agent.id, entry.cwd));
   const pr = entry.pr ? { number: entry.pr.number, title: entry.pr.title, state: entry.pr.state, isDraft: entry.pr.isDraft, url: entry.pr.url } : null;
-  setShared("sessions.archive", [{ key: newId(), name: entry.name, folderKey: entry.folderKey, cwd: entry.cwd, branch: entry.branch ?? null, pr, claude, section: map("sessions.membership")[entry.id] ?? null, focused: Boolean(map("focus.starred")[entry.id]), settledAt: Date.now() }, ...archived()]);
+  setShared("sessions.archive", [{ key: newId(), name: entry.name, folderKey: entry.folderKey, cwd: entry.cwd, branch: entry.branch ?? null, pr, claude, agent: agent.id, section: map("sessions.membership")[entry.id] ?? null, focused: Boolean(map("focus.starred")[entry.id]), settledAt: Date.now() }, ...archived()]);
   run("space.close", { id: entry.id, confirmed: true });
 }
 
 function restoreSession(entry) {
   setShared("sessions.archive", allSettled().filter((other) => other.key !== entry.key));
-  setShared("sessions.pending", [...(shared("sessions.pending") ?? []), { name: entry.name, section: entry.section, focus: entry.focused, claude: entry.claude, at: Date.now() }]);
-  run("space.new", { name: entry.name, folder: entry.cwd, argv: entry.claude ? [CLAUDE, "--resume", entry.claude] : [CLAUDE] });
+  const agent = AGENTS[entry.agent] ?? AGENTS.claude;
+  setShared("sessions.pending", [...(shared("sessions.pending") ?? []), { name: entry.name, section: entry.section, focus: entry.focused, claude: entry.claude, agent: agent.id, at: Date.now() }]);
+  run("space.new", { name: entry.name, folder: entry.cwd, argv: agent.resume(entry.claude) });
 }
 
 function mainCheckoutNote(repo) {
@@ -603,7 +646,7 @@ function mainCheckoutNote(repo) {
 
 function claudePane(s, ps) {
   const tabs = new Set((s.tabs ?? []).map((t) => t.id));
-  return ps.find((p) => tabs.has(p.tab) && p.terminal && (p.program?.key === "claude" || /claude/i.test(p.app ?? "")));
+  return ps.find((p) => tabs.has(p.tab) && p.terminal && isAgentPane(p));
 }
 
 function place(s, ps) {
@@ -825,7 +868,7 @@ async function configFolder() {
 }
 // Starts Claude with the install prompt, which updates an existing install.
 async function startUpdate() {
-  run("space.new", { name: "Update Firehouse", folder: await configFolder(), argv: [CLAUDE], task: UPDATE_PROMPT });
+  run("space.new", { name: "Update Firehouse", folder: await configFolder(), argv: [AGENTS[newSessionAgent()].bin], task: UPDATE_PROMPT });
 }
 
 export default class Sessions extends View {
@@ -909,6 +952,7 @@ export default class Sessions extends View {
     cx.timer.after(20000, (cx) => this.purgeSettled(cx));
     cx.timer.every(10 * 60000, (cx) => this.purgeSettled(cx));
     cx.timer.after(8000, () => { this.resumeAfterBoot().catch(() => null); });
+    cx.spawn(async () => { await checkAgents().catch(() => null); });
     cx.timer.every(30000, (cx) => cx.notify());
   }
 
@@ -1294,11 +1338,7 @@ export default class Sessions extends View {
         // space is gone. The branch stays, with every commit.
         const failed = await cleanUpSettled({ key: `remove-${e.id}`, cwd: e.top, claude: null }, true).catch((err) => String(err?.message ?? err));
         if (failed) notify({ title: `Could not delete the worktree of “${e.name}”`, body: `${failed}. It is in ${e.top}.`, level: "error", timeout: 8000 });
-        if (job.claude) {
-          const dir = `${home()}/.claude/projects/${e.top.replace(/\/+$/, "").replace(/[^A-Za-z0-9]/g, "-")}`;
-          await exec("rm", ["-rf", `${dir}/${job.claude}.jsonl`, `${dir}/${job.claude}`]).catch(() => null);
-          await exec("rmdir", [dir]).catch(() => null);
-        }
+        if (job.claude) await deleteConversation(job.agent ?? "claude", e.top, job.claude);
         cx.notify();
       });
     }
@@ -1385,8 +1425,8 @@ export default class Sessions extends View {
       return this.openComposer();
     } else if (command === "new-worktree-dialog") {
       const root = info.g?.root;
-      if (root) openOverlay({ mod: "worktree", kind: "dialog", width: 460, height: 420, props: { folder: root, machine: s.machine, action: "new", argv: [CLAUDE] } });
-      else run("space.new", { argv: [CLAUDE] });
+      if (root) openOverlay({ mod: "worktree", kind: "dialog", width: 460, height: 420, props: { folder: root, machine: s.machine, action: "new", argv: [AGENTS[newSessionAgent()].bin] } });
+      else run("space.new", { argv: [AGENTS[newSessionAgent()].bin] });
     }
   }
 
@@ -1664,8 +1704,9 @@ export default class Sessions extends View {
     const run2 = (args) => exec("git", ["-C", e.top, ...args]).then((r) => (r.code === 0 ? r.stdout.trim() : "")).catch(() => "");
     const dirty = await run2(["status", "--porcelain"]);
     const unpushed = await run2(["log", "--oneline", "HEAD", "--not", "--remotes"]);
-    const claude = map("sessions.claude")[e.id] ?? (await latestConversation(e.top).catch(() => null));
-    setShared("sessions.removeAsk", { entry: e, claude, at: Date.now() });
+    const agent = agentOf(e.id);
+    const claude = map("sessions.claude")[e.id] ?? (await conversationFor(agent.id, e.top).catch(() => null));
+    setShared("sessions.removeAsk", { entry: e, claude, agent: agent.id, at: Date.now() });
     // What would be lost goes on its own line, so it stands out.
     const lose = dirty ? "\n\nIt has uncommitted changes. They are deleted too." : unpushed ? "\n\nIts commits that aren't on GitHub stay on the branch." : "";
     confirmRemove("Remove session?", `Herdr closes “${e.name}” and deletes its worktree and conversation.${lose}`, "sessions.remove-confirmed", {});
@@ -1713,13 +1754,15 @@ export default class Sessions extends View {
 
   sendToClaude(space, text) {
     const ps = panes();
+    const agent = agentOf(space.id);
+    const message = forAgent(agent, text);
     const claude = claudePane(space, ps);
     if (claude) {
-      hc(["send", claude.terminal, text]);
+      hc(["send", claude.terminal, message]);
       return;
     }
     const id = map("sessions.claude")[space.id];
-    run("tab.new", { space: space.id, folder: place(space, ps), argv: id ? [CLAUDE, "--resume", id] : [CLAUDE], task: text });
+    run("tab.new", { space: space.id, folder: place(space, ps), argv: agent.resume(id), task: message });
   }
 
   // Wakes an "Until you need me" snooze when a person asks for changes or writes a PR comment, when the
@@ -1833,7 +1876,7 @@ export default class Sessions extends View {
       return;
     }
     setShared("sessions.pending", [...(shared("sessions.pending") ?? []), { name: "Herdr config", dev: true, at: Date.now() }]);
-    run("space.new", { name: "Herdr config", folder, argv: [CLAUDE] });
+    run("space.new", { name: "Herdr config", folder, argv: [AGENTS[newSessionAgent()].bin] });
   }
 
   openNewClaude(s) {
@@ -1846,7 +1889,7 @@ export default class Sessions extends View {
     }
     const { [s.id]: _, ...pins } = map("sessions.claude");
     setShared("sessions.claude", pins);
-    run("tab.new", { space: s.id, folder: place(s, ps), argv: [CLAUDE] });
+    run("tab.new", { space: s.id, folder: place(s, ps), argv: agentOf(s.id).resume(null) });
   }
 
   async resumeAfterBoot() {
@@ -1856,10 +1899,11 @@ export default class Sessions extends View {
       if (claudePane(s, ps)) continue;
       const shell = s.tabs.map((tab) => ps.filter((p) => p.tab === tab.id)).find((own) => own.length === 1 && own[0].terminal && own[0].program?.key === "shell")?.[0];
       if (!shell) continue;
-      const id = map("sessions.claude")[s.id] ?? (await latestConversation(shell.cwd ?? place(s, ps)));
+      const agent = agentOf(s.id);
+      const id = map("sessions.claude")[s.id] ?? (await conversationFor(agent.id, shell.cwd ?? place(s, ps)));
       if (!id) continue;
       setShared("sessions.claude", { ...map("sessions.claude"), [s.id]: id });
-      hc(["send", shell.terminal, `${CLAUDE} --resume ${id}`]);
+      hc(["send", shell.terminal, agent.resume(id).join(" ")]);
     }
   }
 
@@ -1874,10 +1918,10 @@ export default class Sessions extends View {
     const cwd = place(s, ps);
     if (!this.git[this.where(s, ps)] && !map("sessions.claude")[s.id]) return;
     cx.spawn(async () => {
-      const id = map("sessions.claude")[s.id] ?? (await latestConversation(cwd));
+      const agent = agentOf(s.id);
+      const id = map("sessions.claude")[s.id] ?? (await conversationFor(agent.id, cwd));
       const here = this.git[JSON.stringify([s.machine ?? null, cwd])];
-      const note = here && !here.linked ? ["--append-system-prompt", mainCheckoutNote(base(here.root))] : [];
-      const argv = id ? [CLAUDE, "--resume", id, ...note] : [CLAUDE, ...note];
+      const argv = agent.resume(id, here && !here.linked ? mainCheckoutNote(base(here.root)) : null);
       if (id) setShared("sessions.claude", { ...map("sessions.claude"), [s.id]: id });
       run("tab.new", { space: s.id, folder: cwd, argv });
     });
@@ -1906,6 +1950,19 @@ export default class Sessions extends View {
     openOverlay({ mod: "sessions", kind: "dialog", width: 720, height: 640, props: { composer: { folders, folder, section, text } } });
   }
 
+  // A session started outside Firehouse, or before agents, has no entry in sessions.agent. Its agent is the one its
+  // pane runs, once Herdr reports it.
+  learnAgents(sp) {
+    const known = map("sessions.agent");
+    const ps = panes();
+    for (const s of sp) {
+      if (known[s.id]) continue;
+      const pane = claudePane(s, ps);
+      const agent = pane && Object.values(AGENTS).find((a) => a.isPane(pane));
+      if (agent && agent.id !== "claude") setAgentOf(s.id, agent.id);
+    }
+  }
+
   adoptCreated(sp) {
     const pending = shared("sessions.pending") ?? [];
     if (!pending.length) return;
@@ -1918,6 +1975,7 @@ export default class Sessions extends View {
       if (p.dev) setShared("sessions.dev", space.id);
       if (p.focus) star(space.id, true);
       if (p.claude) setShared("sessions.claude", { ...map("sessions.claude"), [space.id]: p.claude });
+      if (p.agent) setAgentOf(space.id, p.agent);
       if (p.where) setShared("sessions.whereFile", { ...map("sessions.whereFile"), [space.id]: { file: p.where, machine: space.machine ?? null, at: Date.now() } });
       return false;
     });
@@ -1926,6 +1984,7 @@ export default class Sessions extends View {
 
   prune(sp) {
     this.adoptCreated(sp);
+    this.learnAgents(sp);
     if (machines().some((m) => m.layout !== "ready")) return;
     const ids = new Set(sp.map((s) => s.id));
     for (const key of ["focus.starred", "focus.snoozed", "focus.untilReview", "focus.untilQueue", "focus.untilNeeded", "focus.pinned", "sessions.membership", "sessions.repoOf", "sessions.whereFile", "sessions.noAutoSettle", "sessions.prOpenSeen", "pr.autoFix", "pr.autoFixStatus", "pr.autoFixOffer", "pr.autoFixWhy", "pr.autoFixRounds", "pr.mergeWhenReady", "pr.readyFor"]) {
@@ -2167,7 +2226,7 @@ export default class Sessions extends View {
       .child(div().id(`folder-new-${folderKey}`).flex_none().p(3).rounded(4).text_color(t.dim).map(this.reveal(`folder-${folderKey}`)).hover((st) => st.bg(t.raised).text_color(t.foreground)).tooltip(path === home() ? "New space here" : withKey("New session in this folder", "sessions.new-session"))
         .on_click((_e, cx) => {
           cx.stop_propagation();
-          if (path === home()) run("space.new", { folder: path, machine: on ?? "", argv: [CLAUDE] });
+          if (path === home()) run("space.new", { folder: path, machine: on ?? "", argv: [AGENTS[newSessionAgent()].bin] });
           else this.openComposer(folderKey);
         })
         .child(svg(ICON("plus")).size(12)));
@@ -2434,7 +2493,7 @@ export default class Sessions extends View {
 
   initComposer(cx) {
     const p = props().composer;
-    this.composer = { folder: p.folder, section: p.section, where: "worktree", whereTouched: false, folderTouched: false, autoFor: null, model: localStorage.getItem("composer.model") || null, effort: localStorage.getItem("composer.effort") || null, mode: localStorage.getItem("composer.mode") || "auto", focus: Boolean(shared("focus.on")) || localStorage.getItem("composer.focus") === "1", starting: null, error: null };
+    this.composer = { folder: p.folder, section: p.section, where: "worktree", whereTouched: false, folderTouched: false, autoFor: null, model: localStorage.getItem("composer.model") || null, effort: localStorage.getItem("composer.effort") || null, mode: localStorage.getItem("composer.mode") || "auto", agent: newSessionAgent(), focus: Boolean(shared("focus.on")) || localStorage.getItem("composer.focus") === "1", starting: null, error: null };
     this.agentOpen = null;
     this.claudeDefaults = null;
     cx.spawn(async (cx) => { this.claudeDefaults = await claudeDefaults(); cx.notify(); });
@@ -2488,8 +2547,10 @@ export default class Sessions extends View {
         const title = await exec("gh", ["pr", "view", url, "--json", "title", "--jq", ".title"], { cwd: folder }).catch(() => null);
         const name = sessionName(title?.code === 0 && title.stdout.trim() ? title.stdout.trim() : `#${url.split("/").pop()}`);
         const mode = localStorage.getItem("composer.mode") || "auto";
-        setShared("sessions.pending", [...(shared("sessions.pending") ?? []), { name, section: null, focus: true, where: `${messagePath}.dir`, at: Date.now() }]);
-        run("space.new", { name, folder, machine: machine ?? "", argv: ["sh", scriptPath, folder, url, messagePath, "2", "--permission-mode", mode] });
+        const agent = AGENTS[newSessionAgent()];
+        const session = agent.newSessionId();
+        setShared("sessions.pending", [...(shared("sessions.pending") ?? []), { name, section: null, focus: true, where: `${messagePath}.dir`, agent: agent.id, claude: session, at: Date.now() }]);
+        run("space.new", { name, folder, machine: machine ?? "", argv: [...startArgs(agent), "sh", scriptPath, folder, url, messagePath, "2", ...agent.start({ mode, session })] });
       } catch (e) {
         notify({ title: "Could not check out the pull request", body: e.message, level: "error" });
       }
@@ -2502,7 +2563,7 @@ export default class Sessions extends View {
     if (!text || !c.folder || (!background && c.starting)) return;
     const link = text.match(PR_LINK);
     const where = c.where === "pr" && !link ? "worktree" : c.where;
-    const choice = { folder: c.folder, section: c.section, where, worktree: where !== "main", pr: where === "pr" ? link[0] : null, model: c.model, effort: c.effort, mode: c.mode, focus: c.focus };
+    const choice = { folder: c.folder, section: c.section, where, worktree: where !== "main", pr: where === "pr" ? link[0] : null, model: c.model, effort: c.effort, mode: c.mode, focus: c.focus, agent: c.agent ?? newSessionAgent() };
     localStorage.setItem("composer.focus", c.focus ? "1" : "0");
     const [machine, folder] = JSON.parse(choice.folder);
     let name = sessionName(text);
@@ -2537,9 +2598,14 @@ export default class Sessions extends View {
         }
         const prefix = conf().branchPrefix;
         const branch = choice.pr ? choice.pr : choice.worktree ? `${prefix}${await branchSlug(text, folder)}-${Math.random().toString(16).slice(2, 6)}` : "";
-        const flags = [...(choice.model ? ["--model", choice.model] : []), ...(choice.effort ? ["--effort", choice.effort] : []), "--permission-mode", choice.mode, ...(choice.where === "main" ? ["--append-system-prompt", mainCheckoutNote(base(folder))] : [])];
-        setShared("sessions.pending", [...(shared("sessions.pending") ?? []), { name, section: choice.section, focus: choice.focus || Boolean(shared("focus.on")), where: `${messagePath}.dir`, at: Date.now() }]);
-        run("space.new", { name, folder, machine: machine ?? "", argv: ["sh", scriptPath, folder, branch, messagePath, choice.pr ? "2" : choice.worktree ? "1" : "0", ...flags] });
+        const agent = AGENTS[choice.agent] ?? AGENTS[newSessionAgent()];
+        const session = agent.newSessionId();
+        const note = choice.where === "main" ? mainCheckoutNote(base(folder)) : null;
+        // An agent without a separate note, opencode, gets it at the start of the first message.
+        if (note && agent.id !== "claude") await writeTextFile(messagePath, `${note}\n\n${text}`, null);
+        const flags = agent.start({ model: agent.id === "claude" ? choice.model : null, effort: agent.id === "claude" ? choice.effort : null, mode: choice.mode, note: agent.id === "claude" ? note : null, session });
+        setShared("sessions.pending", [...(shared("sessions.pending") ?? []), { name, section: choice.section, focus: choice.focus || Boolean(shared("focus.on")), where: `${messagePath}.dir`, agent: agent.id, claude: session, at: Date.now() }]);
+        run("space.new", { name, folder, machine: machine ?? "", argv: [...startArgs(agent), "sh", scriptPath, folder, branch, messagePath, choice.pr ? "2" : choice.worktree ? "1" : "0", ...flags] });
         if (background) {
           if (previous) run("space.select", { id: previous });
           if (launch) launch.state = choice.pr ? `#${choice.pr.split("/").pop()}` : branch ? branch : "started";
@@ -2602,7 +2668,13 @@ export default class Sessions extends View {
     const d = this.claudeDefaults ?? {};
     const modelLabel = c.model ? labelOf(MODELS, c.model) : d.model ? `${d.model} (default)` : "Default model";
     const effortLabel = c.effort ? `${labelOf(EFFORTS, c.effort)} effort` : d.effort ? `${labelOf(EFFORTS, d.effort)} effort (default)` : "Default effort";
-    const agentSummary = [modelLabel, effortLabel, labelOf(MODES, c.mode)].join(" · ");
+    // The agent row names the agent. With two agents installed it can switch, for this session only. opencode has no
+    // model or effort flag, so it shows only its mode: Auto, or Manual, which asks as opencode's rules say.
+    const agent = AGENTS[c.agent] ?? AGENTS.claude;
+    const both = AGENT_ORDER.every((id) => installedAgents()[id]);
+    const modes = agent.id === "claude" ? MODES : MODES.filter(([v]) => v === "auto" || v === "manual");
+    if (!modes.some(([v]) => v === c.mode)) c.mode = "auto";
+    const agentSummary = agent.id === "claude" ? [modelLabel, effortLabel, labelOf(MODES, c.mode)].join(" · ") : ["opencode's default model", labelOf(MODES, c.mode)].join(" · ");
     return v_flex().id("composer").size_full().min_h(0).p(22).gap(14).bg(t.popover).text_color(t.foreground)
       .key_context("SessionComposer")
       .on_action("composer_start", (_e, cx) => this.startSession(cx))
@@ -2629,12 +2701,14 @@ export default class Sessions extends View {
       .child(div().flex_none().my(2).h(1).bg(t.border))
       .child(h_flex().id("composer-agent").gap(10).items_center().cursor_pointer()
         .on_click((_e, cx) => { this.agentOpen = !agentOpen; cx.notify(); })
-        .child(h_flex().w(70).flex_none().gap(5).items_center().text_size(11.5).text_color(t.dim).child(agentOpen ? "▾" : "▸").child("Claude"))
+        .child(h_flex().w(70).flex_none().gap(5).items_center().text_size(11.5).text_color(t.dim).child(agentOpen ? "▾" : "▸").child(agent.id === "claude" ? "Claude" : "opencode"))
         .child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(t.muted).hover((st) => st.text_color(t.foreground)).child(agentSummary)))
       .when(agentOpen, (el) => el
-        .child(row("Model", MODELS.map(([value, label]) => choice(`model-${value ?? "default"}`, value == null && d.model ? `Default: ${d.model}` : label, c.model === value, () => { c.model = value; }))))
-        .child(row("Effort", EFFORTS.map(([value, label]) => choice(`effort-${value ?? "default"}`, value == null && d.effort ? `Default: ${labelOf(EFFORTS, d.effort)}` : label, c.effort === value, () => { c.effort = value; }))))
-        .child(row("Mode", MODES.map(([value, label]) => choice(`mode-${value}`, label, c.mode === value, () => { c.mode = value; })))))
+        .when(both, (el) => el.child(row("Agent", AGENT_ORDER.map((id) => choice(`agent-${id}`, AGENTS[id].name, c.agent === id, () => { c.agent = id; })))))
+        .when(agent.id === "claude", (el) => el
+          .child(row("Model", MODELS.map(([value, label]) => choice(`model-${value ?? "default"}`, value == null && d.model ? `Default: ${d.model}` : label, c.model === value, () => { c.model = value; }))))
+          .child(row("Effort", EFFORTS.map(([value, label]) => choice(`effort-${value ?? "default"}`, value == null && d.effort ? `Default: ${labelOf(EFFORTS, d.effort)}` : label, c.effort === value, () => { c.effort = value; })))))
+        .child(row("Mode", modes.map(([value, label]) => choice(`mode-${value}`, label, c.mode === value, () => { c.mode = value; })))))
       .when(Boolean(c.launched?.length), (el) => el.child(v_flex().gap(2).flex_none()
         .child(div().text_size(11.5).text_color(t.dim).child(`Started ${c.launched.length} in the background`))
         .children(c.launched.slice(-4).map((l, i) => h_flex().gap(6).text_size(11.5).text_color(t.muted)
@@ -2668,6 +2742,7 @@ export default class Sessions extends View {
   }
 
   checkWelcome(cx) {
+    cx.spawn(async (cx) => { this.checks.agents = await checkAgents().catch(() => null); cx.notify(); });
     for (const [name, script] of WELCOME_TOOLS) {
       cx.spawn(async (cx) => {
         const r = await shellRun(`${script} >/dev/null 2>&1`, []).catch(() => null);
@@ -2792,6 +2867,15 @@ export default class Sessions extends View {
                   .on_click((_e, cx) => { this.appearance = value; cx.notify(); setAppearance(value).catch(() => null); })
                   .child(label);
               }))),
+            // One coding agent is enough. Firehouse starts the first installed one of AGENT_ORDER, unless the settings pick one.
+            (() => {
+              const a = this.checks.agents;
+              const have = a ? AGENT_ORDER.filter((id) => a[id]) : [];
+              const hint = !a ? "Looking for Claude Code and opencode…"
+                : have.length ? `${have.map((id) => AGENTS[id].name).join(" and ")} ${have.length === 1 ? "is" : "are"} installed. New sessions start ${AGENTS[defaultAgent(conf().codingAgent)].name}. Pick another in Firehouse settings.`
+                : `Install one: ${AGENT_ORDER.map((id) => `${AGENTS[id].name} with ${AGENTS[id].install}`).join(", or ")}.`;
+              return check(a ? have.length > 0 : null, "Coding agent", hint);
+            })(),
             ...WELCOME_TOOLS.map(([name, , what, install]) => check(this.checks[name], name, this.checks[name] === false ? `${what} Install: ${install}` : what)),
             check(this.checks.skills, "Firehouse skills",
               this.skillsJob && this.skillsJob !== "working" && this.skillsJob !== "done" ? this.skillsJob
