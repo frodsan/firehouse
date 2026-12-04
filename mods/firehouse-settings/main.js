@@ -202,13 +202,30 @@ export default class Settings extends View {
             .child("See what's new"))))
         .child(group("Chats",
           row("Keep archived chats for", "After that, an archived chat's conversation moves to the Trash.", this.spanControl("archivedDays", days, choice, t))))
-        .child(group("New sessions",
+        // Everything about the coding agent in one place: which one, its options in the New session dialog, and the model
+        // that writes branch names and chat titles, for the agent in use.
+        .child(group("Coding agent",
           // The agent in use shows as picked: the one chosen, or else the first installed one. Only installed agents show.
-          row("Coding agent", "The agent that new sessions and chats start.",
+          row("Agent", "The agent that new sessions and chats start.",
             h_flex().gap(4).flex_wrap().children(AGENT_IDS.filter((id) => !agents().at || agents()[id]).map((id) => choice(`codingAgent-${id}`, AGENT_NAMES[id], agentInUse() === id, () => setConf({ codingAgent: id }))))),
+          row("New session options", "Whether the New session dialog shows the agent, model, effort and mode, or folds them under one row.", chips("composerAgentOpen", [[false, "Folded"], [true, "Open"]])),
+          ...(agentInUse() === "opencode"
+            ? (() => {
+                const models = agents().opencodeModels ?? [];
+                const auto = models.find((m) => m.ref === agents().opencodeQuick);
+                const current = models.find((m) => m.ref === (c.opencodeQuickModel || agents().opencodeQuick));
+                return [
+                  row("Model for names", "opencode writes branch names for new sessions with this model.", chips("opencodeQuickModel", [[null, auto ? `${auto.name} (small)` : "Small model"], ...models.map((m) => [m.ref, m.name])])),
+                  ...((current?.efforts ?? []).length ? [row("Effort for names", "Default uses the model's own setting.", chips("opencodeQuickEffort", [[null, "Default"], ...current.efforts.map((v) => [v, EFFORT_NAMES[v] ?? v])]))] : []),
+                ];
+              })()
+            : [
+                row("Model for names", "Claude Code writes branch names for new sessions and titles for chats with this model.", chips("quickModel", [["haiku", "Haiku"], ["sonnet", "Sonnet"], ["opus", "Opus"], ["fable", "Fable"]])),
+                row("Effort for names", "Default uses your Claude setting.", chips("quickEffort", [[null, "Default"], ["low", "Low"], ["medium", "Medium"], ["high", "High"], ["xhigh", "Extra high"], ["max", "Max"]])),
+              ])))
+        .child(group("New sessions",
           row("Branch prefix", "New worktree branches start with this, e.g. me/fix-login-1a2b. To run a command in each new worktree, add a post-start hook to Worktrunk's config.", input(this.branchPrefix)),
-          row("Prompt placeholder", "The gray text in an empty New session prompt. Leave it empty for the default.", input(this.composerPlaceholder)),
-          row("Agent options", "Whether the New session dialog shows the agent, model, effort and mode, or folds them under one row.", chips("composerAgentOpen", [[false, "Folded"], [true, "Open"]]))))
+          row("Prompt placeholder", "The gray text in an empty New session prompt. Leave it empty for the default.", input(this.composerPlaceholder))))
         .child(group("Settling",
           row("Auto-settle", "Settle a session when its pull request merges or closes. You can still turn it off per session.", onOff("autoSettle")),
           row("Keep settled sessions for", "After that, Herdr deletes a settled session's worktree, with any uncommitted changes, and its conversation. The branch always stays, with its commits.", this.spanControl("settledDays", days, choice, t))))
@@ -217,7 +234,7 @@ export default class Settings extends View {
           row("Start queuing at", "Herdr adds approved, green pull requests to the merge queue only during these hours, in your local time. Outside them, they wait.", chips("mergeFromHour", [6, 7, 8, 9, 10].map((h) => [h, `${h}:00`]))),
           row("Stop queuing at", "Pull requests already in the queue still merge after this time. In repos without a merge queue, Firehouse merges them itself, also only in these hours.", chips("mergeToHour", [15, 16, 17, 18, 19, 20].map((h) => [h, `${h}:00`])))))
         .child(group("Sessions",
-          row("Working group", "Folds the sessions where the agent is working into their own group, in the full list and in focus mode.", onOff("focusWorking"))))
+          row("Working group", "On: a session leaves its place in the list while the agent works, and waits in the folded Working group, so you move on to another task. It comes back when the agent is done. Off: it stays where it is.", onOff("focusWorking"))))
         .child(group("Focus mode",
           row("Mute sounds", "When on, blocked sessions you can see still make a sound.", onOff("focusMute"))))
         .child(group("Snooze",
@@ -228,22 +245,6 @@ export default class Settings extends View {
           row("Diff layout", "How Files changed shows diffs. The switch above the files changes it too.", chips("reviewsDiffLayout", [["split", "Split"], ["unified", "Unified"]]))))
         .child(group("Notifications",
           row("Toasts for automatic actions", "Auto-fix, merge when ready, auto-settle, snooze wake-ups and spin-offs. Off: the sidebar shows the change, and Herdr still plays its sounds. Errors from things you click always show.", onOff("autoToasts"))))
-        // Branch names and chat titles come from the agent in use, so only its model and effort show.
-        .child(group("Text generation",
-          ...(agentInUse() === "opencode"
-            ? (() => {
-                const models = agents().opencodeModels ?? [];
-                const auto = models.find((m) => m.ref === agents().opencodeQuick);
-                const current = models.find((m) => m.ref === (c.opencodeQuickModel || agents().opencodeQuick));
-                return [
-                  row("Model", "opencode writes branch names for new sessions with this model.", chips("opencodeQuickModel", [[null, auto ? `${auto.name} (small)` : "Small model"], ...models.map((m) => [m.ref, m.name])])),
-                  ...((current?.efforts ?? []).length ? [row("Effort", "Default uses the model's own setting.", chips("opencodeQuickEffort", [[null, "Default"], ...current.efforts.map((v) => [v, EFFORT_NAMES[v] ?? v])]))] : []),
-                ];
-              })()
-            : [
-                row("Model", "Claude Code writes branch names for new sessions and titles for chats with this model.", chips("quickModel", [["haiku", "Haiku"], ["sonnet", "Sonnet"], ["opus", "Opus"], ["fable", "Fable"]])),
-                row("Effort", "Default uses your Claude setting.", chips("quickEffort", [[null, "Default"], ["low", "Low"], ["medium", "Medium"], ["high", "High"], ["xhigh", "Extra high"], ["max", "Max"]])),
-              ])))
         .child(group("GitHub API",
           ...(this.rate
             ? [["graphql", "GraphQL", "The pull request list, the pull request panel and auto-fix. When fewer than 500 are left, the list refreshes every 30 seconds, and below 100 every 2 minutes."], ["core", "REST", "Most other gh commands."], ["search", "Search", "The reviews list."]]
