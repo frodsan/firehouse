@@ -171,9 +171,10 @@ function when(until) {
   return `${d.toLocaleDateString([], { weekday: "short" })} ${time}`;
 }
 
-function plainBody(body) {
+// The text as GitHub shows it, in Markdown: HTML comments, which GitHub hides, go, and HTML links and line breaks
+// become Markdown. Images go, because the view cannot show pictures from the web.
+function markdownOf(body) {
   return (body ?? "")
-    .replace(/<!-{2,3} start of ([\w-]+) -->[\s\S]*?<!-{2,3} end of \1 -->/g, "")
     .replace(/<!--[\s\S]*?-->/g, "")
     .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
     .replace(/<img[^>]*>/gi, "")
@@ -184,21 +185,8 @@ function plainBody(body) {
     .trim();
 }
 
-const EMPTY_SECTION = /^\s*(n\/?a|none|-+|—|\.|_+|tbd)?\s*$/i;
-function dropEmptySections(markdown) {
-  const parts = markdown.split(/^(?=#{1,6}\s)/m).map((text) => {
-    const match = text.match(/^(#{1,6})\s[^\n]*\n?([\s\S]*)$/);
-    return { text, level: match ? match[1].length : 0, filled: !EMPTY_SECTION.test(match ? match[2] : text) };
-  });
-  const keep = parts.map(() => false);
-  for (let i = parts.length - 1; i >= 0; i--) {
-    if (!parts[i].level) { keep[i] = parts[i].filled; continue; }
-    let child = false;
-    for (let j = i + 1; j < parts.length && parts[j].level > parts[i].level; j++) if (keep[j]) child = true;
-    keep[i] = parts[i].filled || child;
-  }
-  return parts.filter((_p, i) => keep[i]).map((p) => p.text).join("").trim();
-}
+// Comments: also without the blocks that tools add between "start of" and "end of" markers.
+const plainBody = (body) => markdownOf((body ?? "").replace(/<!-{2,3} start of ([\w-]+) -->[\s\S]*?<!-{2,3} end of \1 -->/g, ""));
 
 function ownersRegex(pattern) {
   let p = pattern;
@@ -1938,7 +1926,8 @@ export default class Reviews extends View {
 
   detail(t, pr, cx) {
     if (!pr) return this.caughtUp(t);
-    const body = dropEmptySections(plainBody(pr.body));
+    // The description as its author wrote it, every section included.
+    const body = markdownOf(pr.body);
     this.repo = pr.repo;
     this.pr = pr;
     const details = this.load(pr, cx);

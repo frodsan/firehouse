@@ -6,6 +6,12 @@ To update to the latest release, paste this into Claude Code:
 Read ~/.config/herdr-app/AGENTS.md, then add this layout from its latest release: https://github.com/frodsan/firehouse/releases/latest
 ```
 
+## Unreleased
+
+### Enhancements
+
+- A review shows the pull request description as its author wrote it, with every section.
+
 ## 0.11.0 · 2026-12-04
 
 ### New features
