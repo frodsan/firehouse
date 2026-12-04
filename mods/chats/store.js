@@ -32,9 +32,15 @@ export const addChat = (id, agent) =>
     chats[id] = { name: "New chat", createdAt: Date.now(), agent };
   });
 
-export const renameChats = (names, { titled = false } = {}) =>
+export const saveNames = (names) =>
   updateChats((chats) => {
-    for (const [id, name] of Object.entries(names)) chats[id] = { ...chats[id], name, ...(titled ? { titled } : {}) };
+    for (const [id, name] of Object.entries(names)) chats[id] = { ...chats[id], name };
+  });
+
+// A chat with a title from the model is not asked again.
+export const saveTitle = (id, title) =>
+  updateChats((chats) => {
+    chats[id] = { ...chats[id], name: title, titled: true };
   });
 
 export const setArchived = (id, on) =>

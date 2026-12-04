@@ -20,7 +20,8 @@ import {
   ensureChatsFolder,
   readChats,
   addChat,
-  renameChats,
+  saveNames,
+  saveTitle,
   setArchived,
   moveChats,
   forgetChat,
@@ -175,7 +176,7 @@ export default class Chats extends View {
         );
         const title = titleFromAnswer(answer);
         if (!title) continue;
-        await renameChats({ [id]: title }, { titled: true });
+        await saveTitle(id, title);
         const spaceId = spaceOf(id);
         if (spaces().some((sp) => sp.id === spaceId)) run("space.rename", { id: spaceId, name: title });
         announceChange();
@@ -255,7 +256,7 @@ export default class Chats extends View {
       const chat = links.find(([, spaceId]) => spaceId === sp.id)?.[0];
       if (chat) names[chat] = name;
     }
-    if (Object.keys(names).length) renameChats(names).catch(() => null);
+    if (Object.keys(names).length) saveNames(names).catch(() => null);
   }
 
   async loadChats(cx) {
@@ -318,7 +319,7 @@ export default class Chats extends View {
         names[file.id] = cut(text);
         changed = true;
       }
-      if (changed) meta = await renameChats(names);
+      if (changed) meta = await saveNames(names);
       for (const [id, spaceId] of Object.entries(spaceLinks())) {
         const name = meta[id]?.name;
         const space = spaces().find((sp) => sp.id === spaceId);
@@ -340,7 +341,7 @@ export default class Chats extends View {
           m.updatedAt = sess.updated ?? m.updatedAt;
           if (sess.title && (!m.name || m.name === "New chat")) named[sess.id] = cut(sess.title);
         }
-        if (Object.keys(named).length) meta = await renameChats(named);
+        if (Object.keys(named).length) meta = await saveNames(named);
         for (const [id, spaceId] of Object.entries(spaceLinks())) {
           const space = spaces().find((sp) => sp.id === spaceId);
           if (named[id] && space?.name === "New chat") run("space.rename", { id: spaceId, name: named[id] });
