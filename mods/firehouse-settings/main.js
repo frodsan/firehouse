@@ -234,7 +234,7 @@ export default class Settings extends View {
           row("Start queuing at", "Herdr adds approved, green pull requests to the merge queue only during these hours, in your local time. Outside them, they wait.", chips("mergeFromHour", [6, 7, 8, 9, 10].map((h) => [h, `${h}:00`]))),
           row("Stop queuing at", "Pull requests already in the queue still merge after this time. In repos without a merge queue, Firehouse merges them itself, also only in these hours.", chips("mergeToHour", [15, 16, 17, 18, 19, 20].map((h) => [h, `${h}:00`])))))
         .child(group("Sessions",
-          row("Working group", "On: a session leaves its place in the list while the agent works, and waits in the folded Working group, so you move on to another task. It comes back when the agent is done. Off: it stays where it is.", onOff("focusWorking"))))
+          row("Working group", "On: a session leaves its place in the list while the agent works, and waits in the folded "Working" group, so you move on to another task. It comes back when the agent is done. Off: it stays where it is.", onOff("focusWorking"))))
         .child(group("Focus mode",
           row("Mute sounds", "When on, blocked sessions you can see still make a sound.", onOff("focusMute"))))
         .child(group("Snooze",
