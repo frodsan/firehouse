@@ -1,22 +1,6 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import {
-  spaces,
-  panes,
-  run,
-  exec,
-  theme,
-  shared,
-  setShared,
-  nextCommand,
-  readTextFile,
-  writeTextFile,
-  appHome,
-  home,
-  props,
-  openOverlay,
-  hc,
-} from "herdr";
+import { spaces, panes, run, exec, theme, shared, setShared, nextCommand, home, props, openOverlay, hc } from "herdr";
 
 import { AGENTS, defaultAgent, isAgentPane, quickAsk } from "./agents.js";
 import {
@@ -31,24 +15,32 @@ import {
   titleFromAnswer,
   confirmHeight,
 } from "./utils.js";
+import {
+  CHATS_CWD,
+  ensureChatsFolder,
+  readChats,
+  addChat,
+  renameChats,
+  setArchived,
+  moveChats,
+  forgetChat,
+  spaceLinks,
+  spaceOf,
+  linkSpace,
+  isChatSpace,
+  pendingOpens,
+  queueOpen,
+  setPendingOpens,
+  queueRemoval,
+  takeRemovals,
+  announceChange,
+  lastChange,
+} from "./store.js";
 
 // A chat runs the agent it started with, saved as agent in chats.json. A chat without one is a Claude Code one.
 const chatAgent = (meta) => AGENTS[meta?.agent] ?? AGENTS.claude;
 const newChatAgent = () => AGENTS[defaultAgent((shared("firehouse.settings") ?? {}).codingAgent)];
-const CHATS_DIR = () => `${appHome()}/data/chats`;
-const CHATS_CWD = () => `${CHATS_DIR()}/workspace`;
-const CHATS_META = () => `${CHATS_DIR()}/chats.json`;
 const CHATS_PROJECT = () => `${home()}/.claude/projects/${CHATS_CWD().replace(/[^A-Za-z0-9]/g, "-")}`;
-const map = (key) => shared(key) ?? {};
-const isChatSpace = (s) => s.folder === CHATS_CWD() || Object.values(map("chats.space")).includes(s.id);
-
-async function updateChatsMeta(change) {
-  const raw = await readTextFile(CHATS_META()).catch(() => null);
-  const meta = JSON.parse(raw ?? "{}");
-  const next = change(meta) ?? meta;
-  await writeTextFile(CHATS_META(), JSON.stringify(next, null, 2), raw);
-  return next;
-}
 
 function claudePane(s, ps) {
   const tabs = new Set((s.tabs ?? []).map((t) => t.id));
@@ -64,27 +56,16 @@ const keepLabel = () => durationLabel(keepDays());
 const claudeRunning = (p) => isAgentPane(p) || p.status != null;
 
 async function trashChat(id) {
-  const meta = JSON.parse((await readTextFile(CHATS_META()).catch(() => null)) ?? "{}");
+  const chats = await readChats();
   // opencode keeps its own sessions, so its chat is deleted there. It has no Trash.
-  if (meta[id]?.agent === "opencode") {
+  if (chats[id]?.agent === "opencode") {
     await shellRun('opencode session delete "$1" >/dev/null 2>&1', [id]).catch(() => null);
-    await updateChatsMeta((m) => {
-      delete m[id];
-    });
-    const live = { ...map("chats.space") };
-    delete live[id];
-    setShared("chats.space", live);
-    return;
+  } else {
+    const script =
+      'mkdir -p "$HOME/.Trash" && for p in "$1/$2.jsonl" "$1/$2"; do [ -e "$p" ] && mv "$p" "$HOME/.Trash/chat-$(basename "$p")-$3"; done; true';
+    await exec("sh", ["-c", script, "sh", CHATS_PROJECT(), id, String(Date.now())]).catch(() => null);
   }
-  const script =
-    'mkdir -p "$HOME/.Trash" && for p in "$1/$2.jsonl" "$1/$2"; do [ -e "$p" ] && mv "$p" "$HOME/.Trash/chat-$(basename "$p")-$3"; done; true';
-  await exec("sh", ["-c", script, "sh", CHATS_PROJECT(), id, String(Date.now())]).catch(() => null);
-  await updateChatsMeta((m) => {
-    delete m[id];
-  });
-  const live = { ...map("chats.space") };
-  delete live[id];
-  setShared("chats.space", live);
+  await forgetChat(id);
 }
 
 const TITLE_PROMPT =
@@ -108,23 +89,16 @@ async function firstStartSinceBoot(key) {
   return seen != null;
 }
 
-const setArchived = (id, on) =>
-  updateChatsMeta((m) => {
-    m[id] = { ...m[id] };
-    if (on) m[id].archivedAt = Date.now();
-    else delete m[id].archivedAt;
-  });
-
 export default class Chats extends View {
   init(_props, cx) {
     if (props()?.watch) return this.initWatch(cx);
     this.hover = null;
     cx.spawn(async (cx) => this.loadChats(cx));
     cx.timer.every(10000, (cx) => this.loadChats(cx));
-    this.changed = shared("chats.changed");
+    this.changed = lastChange();
     cx.timer.every(500, (cx) => {
-      if (shared("chats.changed") === this.changed) return;
-      this.changed = shared("chats.changed");
+      if (lastChange() === this.changed) return;
+      this.changed = lastChange();
       this.loadChats(cx);
     });
   }
@@ -160,13 +134,13 @@ export default class Chats extends View {
   async resumeAfterBoot() {
     if (!(await firstStartSinceBoot("chats.bootResumed"))) return;
     const ps = panes();
-    for (const [chat, spaceId] of Object.entries(map("chats.space"))) {
+    for (const [chat, spaceId] of Object.entries(spaceLinks())) {
       const space = spaces().find((s) => s.id === spaceId);
       if (!space) continue;
       const tabs = new Set(space.tabs.map((tab) => tab.id));
       const own = ps.filter((p) => tabs.has(p.tab));
       if (own.some(claudeRunning) || own.length !== 1 || !own[0].terminal) continue;
-      const meta = JSON.parse((await readTextFile(CHATS_META()).catch(() => null)) ?? "{}");
+      const meta = await readChats();
       const agent = chatAgent(meta[chat]);
       const stored =
         agent.id === "opencode" ||
@@ -181,7 +155,7 @@ export default class Chats extends View {
     if (this.titling) return;
     this.titling = true;
     try {
-      const meta = JSON.parse((await readTextFile(CHATS_META()).catch(() => null)) ?? "{}");
+      const meta = await readChats();
       for (const [id, m] of Object.entries(meta)) {
         if (m.titled || m.archivedAt || m.agent === "opencode") continue;
         const first = await exec("sh", [
@@ -201,12 +175,10 @@ export default class Chats extends View {
         );
         const title = titleFromAnswer(answer);
         if (!title) continue;
-        await updateChatsMeta((all) => {
-          all[id] = { ...all[id], name: title, titled: true };
-        });
-        const spaceId = map("chats.space")[id];
+        await renameChats({ [id]: title }, { titled: true });
+        const spaceId = spaceOf(id);
         if (spaces().some((sp) => sp.id === spaceId)) run("space.rename", { id: spaceId, name: title });
-        setShared("chats.changed", Date.now());
+        announceChange();
       }
     } finally {
       this.titling = false;
@@ -214,7 +186,7 @@ export default class Chats extends View {
   }
 
   closeExited() {
-    const links = Object.entries(map("chats.space"));
+    const links = Object.entries(spaceLinks());
     const ps = panes();
     for (const [chat, spaceId] of links) {
       const space = spaces().find((s) => s.id === spaceId);
@@ -236,7 +208,7 @@ export default class Chats extends View {
   }
 
   async purgeArchived() {
-    const meta = JSON.parse((await readTextFile(CHATS_META()).catch(() => null)) ?? "{}");
+    const meta = await readChats();
     const cutoff = Date.now() - keepDays() * DAY;
     for (const [id, m] of Object.entries(meta)) {
       if (m.archivedAt && m.archivedAt < cutoff) await trashChat(id);
@@ -244,18 +216,18 @@ export default class Chats extends View {
   }
 
   adoptCreated() {
-    const pending = shared("chats.pending") ?? [];
+    const pending = pendingOpens();
     if (!pending.length) return;
-    const linked = new Set(Object.values(map("chats.space")));
+    const linked = new Set(Object.values(spaceLinks()));
     const left = pending.filter((p) => {
       if (Date.now() - p.at > 120000) return false;
       const space = spaces().find((s) => s.named && s.name === p.name && isChatSpace(s) && !linked.has(s.id));
       if (!space) return true;
-      setShared("chats.space", { ...map("chats.space"), [p.chat]: space.id });
+      linkSpace(p.chat, space.id);
       linked.add(space.id);
       return false;
     });
-    if (left.length !== pending.length) setShared("chats.pending", left);
+    if (left.length !== pending.length) setPendingOpens(left);
   }
 
   hovering(key) {
@@ -274,7 +246,7 @@ export default class Chats extends View {
 
   nameChatSpaces() {
     const ps = panes();
-    const links = Object.entries(map("chats.space"));
+    const links = Object.entries(spaceLinks());
     const names = {};
     for (const sp of spaces().filter((s) => isChatSpace(s) && s.name === "New chat")) {
       const name = chatTitle(claudePane(sp, ps)?.title);
@@ -283,18 +255,15 @@ export default class Chats extends View {
       const chat = links.find(([, spaceId]) => spaceId === sp.id)?.[0];
       if (chat) names[chat] = name;
     }
-    if (Object.keys(names).length)
-      updateChatsMeta((m) => {
-        for (const [id, name] of Object.entries(names)) m[id] = { ...m[id], name };
-      }).catch(() => null);
+    if (Object.keys(names).length) renameChats(names).catch(() => null);
   }
 
   async loadChats(cx) {
     if (this.chatsLoading) return;
     this.chatsLoading = true;
     try {
-      await exec("mkdir", ["-p", CHATS_CWD()]);
-      let meta = JSON.parse((await readTextFile(CHATS_META()).catch(() => null)) ?? "{}");
+      await ensureChatsFolder();
+      let meta = await readChats();
       const names = {};
       const r = await exec("sh", [
         "-c",
@@ -314,9 +283,7 @@ export default class Chats extends View {
       const claimed = new Set(Object.keys(meta));
       const moves = [];
       const orphans = Object.entries(meta)
-        .filter(
-          ([id, m]) => m.agent !== "opencode" && !stored.has(id) && m.createdAt && live.has(map("chats.space")[id]),
-        )
+        .filter(([id, m]) => m.agent !== "opencode" && !stored.has(id) && m.createdAt && live.has(spaceOf(id)))
         .sort((a, b) => b[1].createdAt - a[1].createdAt);
       for (const [id, m] of orphans) {
         const file = files.filter((f) => !claimed.has(f.id) && f.at >= m.createdAt).sort((a, b) => b.at - a.at)[0];
@@ -324,20 +291,7 @@ export default class Chats extends View {
         claimed.add(file.id);
         moves.push([id, file.id]);
       }
-      if (moves.length) {
-        meta = await updateChatsMeta((m) => {
-          for (const [from, to] of moves) {
-            m[to] = m[from];
-            delete m[from];
-          }
-        });
-        const links = { ...map("chats.space") };
-        for (const [from, to] of moves) {
-          links[to] = links[from];
-          delete links[from];
-        }
-        setShared("chats.space", links);
-      }
+      if (moves.length) meta = await moveChats(moves);
       let changed = false;
       for (const file of files) {
         if (meta[file.id]?.name && meta[file.id].name !== "New chat") continue;
@@ -364,11 +318,8 @@ export default class Chats extends View {
         names[file.id] = cut(text);
         changed = true;
       }
-      if (changed)
-        meta = await updateChatsMeta((m) => {
-          for (const [id, name] of Object.entries(names)) m[id] = { ...m[id], name };
-        });
-      for (const [id, spaceId] of Object.entries(map("chats.space"))) {
+      if (changed) meta = await renameChats(names);
+      for (const [id, spaceId] of Object.entries(spaceLinks())) {
         const name = meta[id]?.name;
         const space = spaces().find((sp) => sp.id === spaceId);
         if (space?.name === "New chat" && name && name !== "New chat") run("space.rename", { id: spaceId, name });
@@ -389,11 +340,8 @@ export default class Chats extends View {
           m.updatedAt = sess.updated ?? m.updatedAt;
           if (sess.title && (!m.name || m.name === "New chat")) named[sess.id] = cut(sess.title);
         }
-        if (Object.keys(named).length)
-          meta = await updateChatsMeta((all) => {
-            for (const [id, name] of Object.entries(named)) all[id] = { ...all[id], name };
-          });
-        for (const [id, spaceId] of Object.entries(map("chats.space"))) {
+        if (Object.keys(named).length) meta = await renameChats(named);
+        for (const [id, spaceId] of Object.entries(spaceLinks())) {
           const space = spaces().find((sp) => sp.id === spaceId);
           if (named[id] && space?.name === "New chat") run("space.rename", { id: spaceId, name: named[id] });
         }
@@ -421,16 +369,13 @@ export default class Chats extends View {
       chat.archivedAt = null;
       await setArchived(chat.id, false);
     }
-    const spaceId = map("chats.space")[chat.id];
+    const spaceId = spaceOf(chat.id);
     const existing = spaces().find((sp) => sp.id === spaceId);
     if (existing) return run("space.select", { id: existing.id });
-    await exec("mkdir", ["-p", CHATS_CWD()]);
-    const meta = JSON.parse((await readTextFile(CHATS_META()).catch(() => null)) ?? "{}");
+    await ensureChatsFolder();
+    const meta = await readChats();
     const agent = chatAgent(meta[chat.id]);
-    setShared("chats.pending", [
-      ...(shared("chats.pending") ?? []),
-      { name: chat.name, chat: chat.id, at: Date.now() },
-    ]);
+    queueOpen(chat.name, chat.id);
     // opencode creates the session with this ID the first time, and resumes it after that.
     if (agent.id === "opencode")
       return run("space.new", { name: chat.name, folder: CHATS_CWD(), argv: agent.resume(chat.id) });
@@ -445,7 +390,7 @@ export default class Chats extends View {
   }
 
   confirmRemove(chat) {
-    setShared("chats.removing", chat.id);
+    queueRemoval(chat.id);
     const detail = `Herdr closes “${chat.name}” and deletes its conversation. A Claude Code conversation goes to the Trash.`;
     openOverlay({
       mod: "confirm",
@@ -462,20 +407,19 @@ export default class Chats extends View {
 
   // chats.removing holds one chat id, or a list from Remove all in Archived.
   async removePending() {
-    const pending = shared("chats.removing");
-    if (!pending) return;
-    setShared("chats.removing", null);
-    for (const id of Array.isArray(pending) ? pending : [pending]) {
-      const spaceId = map("chats.space")[id];
+    const ids = takeRemovals();
+    if (!ids.length) return;
+    for (const id of ids) {
+      const spaceId = spaceOf(id);
       if (spaces().some((sp) => sp.id === spaceId)) run("space.close", { id: spaceId, confirmed: true });
       await trashChat(id);
     }
-    setShared("chats.changed", Date.now());
+    announceChange();
   }
 
   archiveChat(chat, cx) {
     cx.spawn(async (cx) => {
-      const spaceId = map("chats.space")[chat.id];
+      const spaceId = spaceOf(chat.id);
       if (spaces().some((sp) => sp.id === spaceId)) run("space.close", { id: spaceId, confirmed: true });
       await setArchived(chat.id, true);
       await this.loadChats(cx);
@@ -484,14 +428,12 @@ export default class Chats extends View {
 
   newChat(cx) {
     cx.spawn(async (cx) => {
-      await exec("mkdir", ["-p", CHATS_CWD()]);
+      await ensureChatsFolder();
       const agent = newChatAgent();
       const id = agent.newSessionId() ?? newUuid();
-      await updateChatsMeta((m) => {
-        m[id] = { name: "New chat", createdAt: Date.now(), ...(agent.id === "claude" ? {} : { agent: agent.id }) };
-      });
+      await addChat(id, agent.id);
       // chats.new runs in the background copy, so tell the list copy to reload now, not on its 10s timer.
-      setShared("chats.changed", Date.now());
+      announceChange();
       await this.openChat({ id, name: "New chat" });
       await this.loadChats(cx);
     });
@@ -502,7 +444,7 @@ export default class Chats extends View {
     const chats = this.chats ?? [];
     const active = chats.filter((c) => !c.archivedAt);
     const archived = chats.filter((c) => c.archivedAt).sort((a, b) => b.archivedAt - a.archivedAt);
-    const live = map("chats.space");
+    const live = spaceLinks();
     const activeId = spaces().find((sp) => sp.active)?.id;
     const row = (chat) => {
       const spaceId = live[chat.id];
@@ -675,10 +617,7 @@ export default class Chats extends View {
             .tooltip("Remove all archived chats now")
             .on_click((_e, cx) => {
               cx.stop_propagation();
-              setShared(
-                "chats.removing",
-                archived.map((chat) => chat.id),
-              );
+              queueRemoval(archived.map((chat) => chat.id));
               const n = archived.length;
               const detail = `Herdr deletes ${n === 1 ? "its conversation" : "their conversations"}. Claude Code conversations go to the Trash.`;
               openOverlay({
