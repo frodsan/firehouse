@@ -11,6 +11,7 @@ Read ~/.config/herdr-app/AGENTS.md, then add this layout from its latest release
 ### Enhancements
 
 - A review shows the pull request description as its author wrote it, with every section.
+- A bot's pull request in Reviews names the person it is for, its assignee, like "@deps-bot for @alice", unless that is you.
 
 ### Bug fixes
 

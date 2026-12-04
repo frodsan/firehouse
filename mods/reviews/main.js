@@ -20,7 +20,8 @@ const REVIEWS_QUERY = `query {
 }
 fragment listed on PullRequest {
   number title url isDraft createdAt updatedAt body additions deletions changedFiles headRefName baseRefName headRefOid reviewDecision
-  author { login ... on User { name } }
+  author { __typename login ... on User { name } }
+  assignees(first: 5) { nodes { login } }
   repository { nameWithOwner }
   latestReviews(first: 20) { nodes { state author { __typename login } onBehalfOf(first: 5) { nodes { slug name } } } } latestOpinionatedReviews(first: 20) { nodes { state author { login } } }
   reviewRequests(first: 20) { nodes { asCodeOwner requestedReviewer { ... on User { login } ... on Bot { login } ... on Team { slug name } } } }
@@ -49,6 +50,8 @@ const COMMENTS_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
 const SNOOZED = "reviews.snoozed";
 const settledMs = () => (conf().reviewsKeepDays ?? 1) * DAY_MS;
 const items = () => shared("reviews.list")?.items ?? [];
+// A bot's pull request is often for a person: its assignee. The list names that person, unless it is you.
+const openedFor = (pr) => (pr.authorBot ? (pr.assignees ?? []).find((login) => login !== shared("reviews.list")?.me && login !== pr.author) ?? null : null);
 // One assigned to you that you approved stays in Assigned to you, but no longer waits for you.
 const approvedByMe = (pr) => pr.reviews?.some((v) => v.author === shared("reviews.list")?.me && v.state === "APPROVED") ?? false;
 const waitsForYou = (pr) => !pr.assigned || !approvedByMe(pr);
@@ -421,6 +424,7 @@ export default class Reviews extends View {
           number: n.number, title: n.title, url: n.url, isDraft: n.isDraft, createdAt: n.createdAt, updatedAt: n.updatedAt, body: n.body,
           additions: n.additions, deletions: n.deletions, changedFiles: n.changedFiles, headRefName: n.headRefName, baseRefName: n.baseRefName,
           headRefOid: n.headRefOid, reviewDecision: n.reviewDecision, author: n.author?.login ?? "ghost", authorName: n.author?.name || null,
+          authorBot: isBot(n.author), assignees: (n.assignees?.nodes ?? []).map((a) => a.login),
           repo: n.repository.nameWithOwner,
           reviews: reviewsOf(n),
           requested: requestsOf(n),
@@ -621,7 +625,7 @@ export default class Reviews extends View {
           .child(div().truncate().text_size(13).text_color(t.foreground).child(pr.title))
           .child(status
             ? div().truncate().text_size(11).text_color(statusColor(status)).child(`${base(pr.repo)}#${pr.number} · ${status}`)
-            : div().truncate().text_size(11).text_color(t.dim).child(isSnoozed(pr) ? `${base(pr.repo)}#${pr.number} · until ${when(snoozedUntil(pr))}` : `${grouped ? "" : base(pr.repo)}#${pr.number} · @${pr.author} · ${pr.isDraft ? "draft · " : ""}${pr.inProgress ? (pr.again ? "review again" : pr.replied ? "new reply" : "commented") : ago(pr.updatedAt)}`)))
+            : div().truncate().text_size(11).text_color(t.dim).child(isSnoozed(pr) ? `${base(pr.repo)}#${pr.number} · until ${when(snoozedUntil(pr))}` : `${grouped ? "" : base(pr.repo)}#${pr.number} · @${pr.author}${openedFor(pr) ? ` for @${openedFor(pr)}` : ""} · ${pr.isDraft ? "draft · " : ""}${pr.inProgress ? (pr.again ? "review again" : pr.replied ? "new reply" : "commented") : ago(pr.updatedAt)}`)))
         .when(merging(watchEntry(pr.url)) && Boolean(pr.assigned), (el) => el.child(div().id(`${key}-merge`).flex_none().text_color(t.done).tooltip("Merge when ready is on")
           .child(svg(SICON("pr-merged")).size(12))));
     };
@@ -1951,7 +1955,7 @@ export default class Reviews extends View {
           .child(this.checkoutButton(t, pr))
           .child(this.reviewButton(t, pr, this.load(pr, cx))))
         .child(h_flex().gap(8).items_center().text_size(12.5).text_color(t.dim)
-          .child(div().child(`${pr.authorName ?? pr.author} opened ${ago(pr.createdAt)} ago`))
+          .child(div().child(`${pr.authorName ?? pr.author} opened ${ago(pr.createdAt)} ago${openedFor(pr) ? ` for ${openedFor(pr)}` : ""}`))
           .child(div().child("·"))
           .child(div().text_color(t.done).child(`+${pr.additions ?? 0}`))
           .child(div().text_color(t.blocked).child(`−${pr.deletions ?? 0}`))))
