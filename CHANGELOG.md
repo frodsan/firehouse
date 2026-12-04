@@ -16,6 +16,7 @@ Read ~/.config/herdr-app/AGENTS.md, then add this layout from its latest release
 
 ### Enhancements
 
+- "Remove all" in Settled shows a spinner while it looks for uncommitted changes, and the check is faster.
 - In a review, a long title gets a smaller font, and a very long one ends in "…", with the full title on hover.
 
 ### Bug fixes

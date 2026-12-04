@@ -1667,11 +1667,9 @@ export default class Sessions extends View {
   // confirm. With some, a dialog names them and offers to clean up all, or only the ones without changes.
   async askCleanUp() {
     const due = allSettled();
-    const dirty = [];
-    for (const e of due) {
-      const r = e.cwd ? await exec("git", ["-C", e.cwd, "status", "--porcelain"]).catch(() => null) : null;
-      if (r?.code === 0 && r.stdout.trim()) dirty.push(e);
-    }
+    // All worktrees at once, not one after another.
+    const states = await Promise.all(due.map((e) => (e.cwd ? exec("git", ["-C", e.cwd, "status", "--porcelain"]).catch(() => null) : null)));
+    const dirty = due.filter((_e, i) => states[i]?.code === 0 && states[i].stdout.trim());
     const n = due.length;
     if (!dirty.length) {
       setShared("sessions.removing", { all: true, force: true });
@@ -2370,14 +2368,22 @@ export default class Sessions extends View {
         // Clean up shows only while Settled is open, next to the sessions it would clean up.
         const due = entries.length;
         if (!due || !open) return el;
-        return el.child(div().id("archive-clean-up").flex_none().px(6).py(2).rounded(4).text_size(11.5).text_color(t.dim)
+        // Looking for uncommitted changes can take a few seconds, so the button shows a spinner meanwhile.
+        const checking = Boolean(this.checkingCleanUp);
+        return el.child(h_flex().id("archive-clean-up").flex_none().gap(5).items_center().px(6).py(2).rounded(4).text_size(11.5).text_color(t.dim)
           .hover((st) => st.bg(t.raised).text_color(t.foreground))
-          .tooltip("Remove all settled sessions now: their worktrees and conversations, instead of after the keep time")
+          .tooltip(checking ? "Looking for uncommitted changes" : "Remove all settled sessions now: their worktrees and conversations, instead of after the keep time")
           .on_click((_e, cx) => {
             cx.stop_propagation();
-            cx.spawn(async () => this.askCleanUp());
+            if (this.checkingCleanUp) return;
+            this.checkingCleanUp = true;
+            cx.notify();
+            cx.spawn(async (cx) => {
+              try { await this.askCleanUp(); } finally { this.checkingCleanUp = false; cx.notify(); }
+            });
           })
-          .child("Remove all"));
+          .when(checking, (el) => el.child(svg(ICON("spinner")).size(11).spin(900)))
+          .child(checking ? "Checking…" : "Remove all"));
       });
     if (!open) return [head];
     return [head, ...entries.map((entry) => h_flex().id(`archived-${entry.key}`).px(8).py(5).gap(8).items_center().rounded(6).hover((st) => st.bg(t.hover))
