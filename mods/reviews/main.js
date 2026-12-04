@@ -1,5 +1,5 @@
 import { View, div, svg } from "gpui-kit";
-import { v_flex, h_flex, TextView, TextareaState, Textarea } from "gpui-base";
+import { v_flex, h_flex, TextView, TextareaState, Textarea, InputState, Input } from "gpui-base";
 import { exec, run, notify, theme, shared, setShared, props, openOverlay, closeOverlay, settings } from "herdr";
 
 const ICON = (name) => `mods/reviews/assets/${name}.svg`;
@@ -248,6 +248,8 @@ export default class Reviews extends View {
       this.me = {};
       this.toggled = new Set();
       this.newComment = TextareaState.new({ placeholder: "Leave a comment", rows: 3 });
+      this.fileSearch = InputState.new({ placeholder: "Filter files by path" });
+      this.fileSearch.on("change", (_e, cx) => cx.notify());
       this.newComment.on("change", (_e, cx) => cx.notify());
       this.reviewBody = TextareaState.new({ placeholder: "Leave a comment", rows: 4 });
       this.reviewBody.on("change", (_e, cx) => cx.notify());
@@ -1646,8 +1648,12 @@ export default class Reviews extends View {
     const unresolved = details.files.filter((file) => (file.threads ?? []).some((th) => !th.resolved));
     // Yours first when the repo has CODEOWNERS and some changed files are yours. Otherwise All.
     const filter = this.fileFilter ?? (details.hasRules && mine.length > 0 ? "mine" : "all");
-    const files = filter === "mine" ? mine : filter === "unresolved" ? unresolved : details.files;
-    const hint = !details.hasRules && filter === "all" ? "This repo has no CODEOWNERS, so all files show." : !this.fileFilter && filter === "all" ? "None of the changed files are yours, so all files show." : files.length ? null
+    const inFilter = filter === "mine" ? mine : filter === "unresolved" ? unresolved : details.files;
+    // The search box narrows the list: every word must be in the path, in any case.
+    const query = this.fileSearch.value().trim().toLowerCase();
+    const words = query.split(/\s+/).filter(Boolean);
+    const files = words.length ? inFilter.filter((file) => words.every((w) => file.filename.toLowerCase().includes(w))) : inFilter;
+    const hint = words.length && !files.length ? `No files match "${query}".` : !details.hasRules && filter === "all" ? "This repo has no CODEOWNERS, so all files show." : !this.fileFilter && filter === "all" ? "None of the changed files are yours, so all files show." : files.length ? null
       : filter === "mine" ? "None of these files belong to you or your teams." : filter === "unresolved" ? "No unresolved comments." : null;
     const fileRow = (file) => {
       const byDefault = !file.viewed;
@@ -1704,6 +1710,14 @@ export default class Reviews extends View {
         .child(div().flex_1())
         .child(div().flex_none().text_size(12).text_color(t.dim).child(`${files.filter((f) => f.viewed).length} of ${files.length} viewed`))
         .child(this.layoutSwitch(t)))
+      .child(h_flex().h(30).px(10).gap(8).items_center().rounded(7).border_1().border_color(t.input).bg(t.background)
+        .child(svg(ICON("search")).size(13).flex_none().text_color(t.dim))
+        .child(Input.new(this.fileSearch).flex_1().h_full().text_size(12.5).text_color(t.foreground))
+        .when(words.length > 0, (el) => el
+          .child(div().flex_none().text_size(11.5).text_color(t.dim).child(`${files.length} of ${inFilter.length}`))
+          .child(div().id("file-search-clear").flex_none().p(2).rounded(4).text_color(t.dim).cursor_pointer().hover((st) => st.bg(t.hover).text_color(t.foreground))
+            .tooltip("Clear").on_click((_e, cx) => { this.fileSearch.set_value(""); cx.notify(); })
+            .child(svg(ICON("x")).size(11)))))
       .when(Boolean(hint), (el) => el.child(div().text_size(12).text_color(t.dim).child(hint ?? "")))
       .when(files.length > 0, (el) => el.child(v_flex().rounded(10).border_1().border_color(t.border).overflow_hidden().children(files.map(fileRow))));
   }

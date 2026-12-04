@@ -8,6 +8,10 @@ Read ~/.config/herdr-app/AGENTS.md, then add this layout from its latest release
 
 ## Unreleased
 
+### New features
+
+- "Files changed" in a review has a search box that filters the files by path.
+
 ### Bug fixes
 
 - Fix: a reaction in a review shows at once. Posting, resolving or a new commit no longer reloads the whole view.
