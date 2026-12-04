@@ -27,10 +27,9 @@ export async function updateChats(change) {
   return next;
 }
 
-// A chat without an agent is a Claude Code one, as all chats were before agents.
 export const addChat = (id, agent) =>
   updateChats((chats) => {
-    chats[id] = { name: "New chat", createdAt: Date.now(), ...(agent === "claude" ? {} : { agent }) };
+    chats[id] = { name: "New chat", createdAt: Date.now(), agent };
   });
 
 export const renameChats = (names, { titled = false } = {}) =>
