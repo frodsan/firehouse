@@ -1544,7 +1544,7 @@ export default class Sessions extends View {
           this.fixIdleSince[id] ??= Date.now();
           if (Date.now() - this.fixIdleSince[id] < 60000) continue;
           delete this.fixIdleSince[id];
-          status[id] = { state: "done", reason: "Claude finished without a report", at: Date.now() };
+          status[id] = { state: "done", reason: "The agent finished without a report", at: Date.now() };
           endFixRound(id, "Finished without a report");
           changed = true;
           continue;
@@ -1612,7 +1612,7 @@ export default class Sessions extends View {
         if (now && id !== now) continue;
         if (!space) continue;
         if (space.status === "working" || space.status === "blocked") {
-          if (!config.round || map("pr.autoFixStatus")[id]) setFixWhy(id, "waiting", space.status === "working" ? "Claude is busy. Auto-fix runs when it is idle." : "The session waits for you, so auto-fix waits too.");
+          if (!config.round || map("pr.autoFixStatus")[id]) setFixWhy(id, "waiting", space.status === "working" ? "The agent is busy. Auto-fix runs when it is idle." : "The session waits for you, so auto-fix waits too.");
           continue;
         }
         if (config.kick) { const { kick, ...rest } = map("pr.autoFix")[id] ?? {}; setShared("pr.autoFix", { ...map("pr.autoFix"), [id]: rest }); }
@@ -1634,7 +1634,7 @@ export default class Sessions extends View {
           for (const x of dislikes) handled.add(x.key);
           setShared("pr.autoFix", { ...map("pr.autoFix"), [id]: { ...map("pr.autoFix")[id], handled: [...handled].slice(-500) } });
           const who = [...new Set(dislikes.map((x) => `@${x.by}`))].join(", ");
-          notify({ title: `👎 on an automated reply: ${row.name}`, body: `${who} disliked ${dislikes.length === 1 ? "a reply" : `${dislikes.length} replies`} from Claude. ${dislikes[0].url}`, level: "warning", action: { name: "space.select", args: { id } } });
+          notify({ title: `👎 on an automated reply: ${row.name}`, body: `${who} disliked ${dislikes.length === 1 ? "a reply" : `${dislikes.length} replies`} from the agent. ${dislikes[0].url}`, level: "warning", action: { name: "space.select", args: { id } } });
           wakeForYou(id);
         }
         const conflict = state.conflict && !handled.has(`conflict:${state.headRefOid}`);
@@ -1693,10 +1693,10 @@ export default class Sessions extends View {
     const config = map("pr.autoFix")[s.id];
     if (!config) return null;
     const status = map("pr.autoFixStatus")[s.id];
-    if (config.paused || status?.state === "needs_you") return { color: t.blocked, tip: config.paused ? `Auto-fix paused: ${config.paused}` : `Auto-fix needs you: ${status.reason || "Claude asked a question"}` };
+    if (config.paused || status?.state === "needs_you") return { color: t.blocked, tip: config.paused ? `Auto-fix paused: ${config.paused}` : `Auto-fix needs you: ${status.reason || "the agent asked a question"}` };
     const fresh = config.round && Date.now() - config.round.at < 3 * 60 * 60000;
     if (fresh && (s.status === "working" || Date.now() - config.round.at < 15000) && !status) return { color: t.working, tip: `Auto-fix is fixing ${config.round.kinds.join(", ")}` };
-    return { color: t.dim, tip: status?.reason ? `Auto-fix is on. Last round: ${status.reason}` : "Auto-fix is on: Claude gets failing CI, conflicts and review comments when this session is idle. When all of it is fixed, Herdr marks the draft ready for review." };
+    return { color: t.dim, tip: status?.reason ? `Auto-fix is on. Last round: ${status.reason}` : "Auto-fix is on: the agent gets failing CI, conflicts and review comments when this session is idle. When all of it is fixed, Herdr marks the draft ready for review." };
   }
 
   // Checks a worktree before Remove, so the confirm dialog says what goes with it.
@@ -2129,7 +2129,7 @@ export default class Sessions extends View {
       )
       .child(
         div().id(`settle-${s.id}`).flex_none().p(3).rounded(4).text_color(t.dim).map(this.reveal(`row-${s.id}`))
-          .tooltip("Settle: done for now. It moves to Settled, and Restore brings Claude back on the same conversation")
+          .tooltip("Settle: done for now. It moves to Settled, and Restore brings the agent back on the same conversation")
           .hover((st) => st.bg(t.raised).text_color(t.done))
           .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
           .on_click((_e, cx) => { cx.stop_propagation(); cx.spawn(async () => settleSession(this.entry(row))); })
@@ -2286,7 +2286,7 @@ export default class Sessions extends View {
       : null;
     const empty = focus && listed.length === 0
       ? v_flex().px(16).py(14).gap(6).text_size(12.5).text_color(t.muted)
-          .child(div().child(workingRows.length ? `Claude is working in all ${workingRows.length === 1 ? "of your focus session" : `${workingRows.length} focus sessions`}. They come back here when Claude finishes.` : snoozedCount ? `All ${snoozedCount} focus ${snoozedCount === 1 ? "session is" : "sessions are"} snoozed.` : "Nothing to focus on."))
+          .child(div().child(workingRows.length ? `The agent is working in all ${workingRows.length === 1 ? "of your focus session" : `${workingRows.length} focus sessions`}. They come back here when the agent finishes.` : snoozedCount ? `All ${snoozedCount} focus ${snoozedCount === 1 ? "session is" : "sessions are"} snoozed.` : "Nothing to focus on."))
           .child(div().text_size(11.5).text_color(t.dim).child("Pick sessions with the fire on their row, or with Focus in the right-click menu. Snoozed sessions come back on their own."))
       : null;
     const rows = listed;
@@ -2333,7 +2333,7 @@ export default class Sessions extends View {
       .child(tab("sessions-tab", "list", onList, withKey("Sessions", "sessions.list"), async () => { this.showView("work"); run("layout.select", { stack: "sidebar-lists", child: "sessions" }); }))
       .child(div().id("chats-toggle").p(5).rounded(6).text_color(this.chatsMode ? t.accent : t.dim).when(this.chatsMode, (el) => el.bg(t.raised))
         .hover((st) => st.bg(t.hover).text_color(this.chatsMode ? t.accent : t.foreground))
-        .tooltip(this.chatsMode ? withKey("Back to the sessions", "sessions.chats") : withKey("Chats with Claude", "sessions.chats"))
+        .tooltip(this.chatsMode ? withKey("Back to the sessions", "sessions.chats") : withKey("Chats", "sessions.chats"))
         .on_click((_e, cx) => { this.toggleChats(); cx.notify(); })
         .child(svg(ICON("chat")).size(14)))
       .child(div().id("reviews-toggle").relative().p(5).rounded(6).text_color(this.reviewsMode ? t.accent : t.dim).when(this.reviewsMode, (el) => el.bg(t.raised))
@@ -2376,7 +2376,7 @@ export default class Sessions extends View {
       .child(v_flex().flex_1().min_w(0)
         .child(div().truncate().text_size(12.5).text_color(t.muted).child(r.name))
         .child(div().truncate().text_size(11).text_color(t.dim).child(`${r.pr ? `#${r.pr.number} · ` : ""}${base(JSON.parse(r.folderKey)[1])}${workingFor(r.s) ? ` · working ${workingFor(r.s)}` : ""}`)))
-      .child(div().id(`working-pin-${r.s.id}`).flex_none().p(3).rounded(4).text_color(t.dim).tooltip("Pin: keep it in the list while Claude works")
+      .child(div().id(`working-pin-${r.s.id}`).flex_none().p(3).rounded(4).text_color(t.dim).tooltip("Pin: keep it in the list while the agent works")
         .hover((st) => st.bg(t.raised).text_color(t.foreground))
         .on_click((_e, cx) => { cx.stop_propagation(); setPinned(r.s.id, true); cx.notify(); })
         .child(svg("mods/workspace-chrome/pin.svg").size(12))))];
@@ -2458,7 +2458,7 @@ export default class Sessions extends View {
       .child(v_flex().flex_1().min_w(0)
         .child(div().truncate().text_size(12.5).text_color(t.muted).child(entry.name))
         .child(div().truncate().text_size(11).text_color(entry.kept ? t.blocked : t.dim).child(entry.kept ? `Worktree kept: ${entry.kept}` : `${entry.pr ? `#${entry.pr.number} · ` : ""}${base(JSON.parse(entry.folderKey)[1])} · settled ${when(entry.settledAt)}`)))
-      .child(div().id(`restore-${entry.key}`).flex_none().p(3).rounded(4).text_color(t.dim).tooltip("Restore: reopen it with Claude on the same conversation")
+      .child(div().id(`restore-${entry.key}`).flex_none().p(3).rounded(4).text_color(t.dim).tooltip("Restore: reopen it with the agent on the same conversation")
         .hover((st) => st.bg(t.raised).text_color(t.foreground))
         .on_click((_e, cx) => cx.spawn(async () => {
           const exists = await exec("test", ["-d", entry.cwd]).then((r) => r.code === 0).catch(() => false);
@@ -2466,7 +2466,7 @@ export default class Sessions extends View {
           restoreSession(entry);
         }))
         .child(svg(ICON("restore")).size(12)))
-      .child(div().id(`forget-${entry.key}`).flex_none().p(3).rounded(4).text_color(t.dim).tooltip("Remove now: deletes its worktree and Claude conversation")
+      .child(div().id(`forget-${entry.key}`).flex_none().p(3).rounded(4).text_color(t.dim).tooltip("Remove now: deletes its worktree and conversation")
         .hover((st) => st.bg(t.raised).text_color(t.foreground))
         .on_click((_e, cx) => cx.spawn(async () => {
           // Like Remove on a live session: check first, say what is lost, then delete everything on Confirm.
@@ -2716,7 +2716,7 @@ export default class Sessions extends View {
           .child(div().flex_1().min_w(0).truncate().child(l.name))
           .child(div().flex_none().text_color(t.dim).child(l.state))))))
       .child(h_flex().flex_none().pt(4).items_center().gap(8)
-        .child(div().flex_1().min_w(0).text_size(11.5).text_color(c.error ? t.blocked : t.dim).child(c.error ?? (c.where === "pr" ? `A worktree on PR #${link?.[3]}'s branch${link && this.message.value().replace(link[0], "").trim() ? ", then Claude starts with your message." : ". Claude opens without a message."}` : c.where === "worktree" ? "A new branch and worktree, then Claude starts with your message." : "Claude starts in the main checkout with your message.")))
+        .child(div().flex_1().min_w(0).text_size(11.5).text_color(c.error ? t.blocked : t.dim).child(c.error ?? (c.where === "pr" ? `A worktree on PR #${link?.[3]}'s branch${link && this.message.value().replace(link[0], "").trim() ? ", then the agent starts with your message." : ". The agent opens without a message."}` : c.where === "worktree" ? "A new branch and worktree, then the agent starts with your message." : "The agent starts in the main checkout with your message.")))
         .child(h_flex().id("composer-background").h(32).px(12).gap(6).flex_none().items_center().rounded(8).text_size(12.5).border_1().border_color(t.input)
           .tooltip("Start it in the background and keep writing the next one")
           .when(Boolean(this.message.value().trim()) && Boolean(c.folder), (el) => el.text_color(t.foreground).cursor_pointer().hover((st) => st.bg(t.hover)).on_click((_e, cx) => this.startSession(cx, true)))
@@ -2809,7 +2809,7 @@ export default class Sessions extends View {
       .when(!primary, (el) => el.text_color(t.muted).hover((st) => st.bg(t.hover).text_color(t.foreground)))
       .on_click(onClick).child(label);
     const title = update ? `Firehouse ${update} is available` : since ? `Firehouse updated to ${w?.version ?? "…"}` : "What's new in Firehouse";
-    const subtitle = update ? `You have ${since}. Update opens Claude to install it.` : since ? `Changes since ${since}.` : `You have ${w?.version ?? "…"}.`;
+    const subtitle = update ? `You have ${since}. Update opens the agent to install it.` : since ? `Changes since ${since}.` : `You have ${w?.version ?? "…"}.`;
     const missing = update ? "Could not read the changelog of this release from GitHub." : "No changelog found. Copy CHANGELOG.md from the Firehouse repo into ~/.config/herdr-app/firehouse.";
     return v_flex().id("sessions-whats-new").size_full().min_h(0).bg(t.popover).text_color(t.foreground)
       .on_key_down((e, cx) => { if (e.key === "escape") { close(); cx.stop_propagation(); } })
@@ -2850,7 +2850,7 @@ export default class Sessions extends View {
       .on_key_down((e, cx) => { if (e.key === "escape") { close(); cx.stop_propagation(); } })
       .child(v_flex().flex_none().px(22).pt(22).pb(12).gap(6)
         .child(div().text_size(16).font_semibold().child("Welcome 👋"))
-        .child(div().text_size(12.5).text_color(t.muted).child("The left sidebar groups your Claude sessions by repo. Focus mode shows only the sessions you pick for today. The PR panel shows CI and reviews, and can fix, mark ready and merge for you.")))
+        .child(div().text_size(12.5).text_color(t.muted).child("The left sidebar groups your coding agent sessions by repo. Focus mode shows only the sessions you pick for today. The PR panel shows CI and reviews, and can fix, mark ready and merge for you.")))
       .child(v_flex().id("welcome-body").flex_1().min_h(0).px(22).pb(16).gap(18).overflow_y_scrollbar()
         .child(v_flex().gap(10).child(heading("Set up"))
           .child(card(
@@ -2891,7 +2891,7 @@ export default class Sessions extends View {
             shortcut("sessions.pull-request", "Pull request panel"),
             shortcut("app.palette", "Command palette"),
             shortcut("sessions.settings", "Settings"),
-            shortcut("sessions.dev", "Ask Claude to change this setup"),
+            shortcut("sessions.dev", "Ask the agent to change this setup"),
             shortcut("sessions.shortcuts", "All shortcuts"),
           ))
           .child(div().text_size(11.5).text_color(t.dim).child("Right-click a session for focus, snooze and the automatic actions."))))
@@ -2995,7 +2995,7 @@ export default class Sessions extends View {
           request({ kind: "remove-ask", entry: e });
           return;
         }
-        confirmRemove("Remove session?", `Herdr closes “${spaces().find((sp) => sp.id === id)?.name ?? "this session"}” and its terminals. The branch and the Claude conversation stay.`, "space.close", { id, confirmed: true });
+        confirmRemove("Remove session?", `Herdr closes “${spaces().find((sp) => sp.id === id)?.name ?? "this session"}” and its terminals. The branch and the conversation stay.`, "space.close", { id, confirmed: true });
       }, "mods/workspace-chrome/x.svg"));
   }
 }

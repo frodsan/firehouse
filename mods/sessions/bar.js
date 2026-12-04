@@ -110,7 +110,7 @@ export function renderBar(view, isChat) {
     .child(h_flex().id("tab-scroll").flex_1().min_w(0).h_full().items_center().gap(3).overflow_x_scrollbar().children(shown.map(item)))
     .when(!isChat && Boolean(offer), el => el.child(h_flex().id("autofix-offer").h(26).px(8).gap(5).flex_none().items_center().rounded(6)
       .text_size(12).bg(t.selected).text_color(t.foreground).hover(s => s.bg(t.hover)).on_mouse_down("left", stop)
-      .tooltip("Auto-fix waits while you look at this session. Click to send it to Claude now.")
+      .tooltip("Auto-fix waits while you look at this session. Click to send it to the agent now.")
       .on_click(() => setShared("sessions.forward", { command: "autofix-now", at: Date.now() }))
       .child(svg("mods/sessions/assets/wrench.svg").size(13).text_color(t.working)).child(`Auto-fix: ${offer.summary}`).child(div().text_color(t.accent).child("Run"))))
     .when(!isChat, el => el

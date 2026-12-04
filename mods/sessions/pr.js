@@ -487,7 +487,7 @@ export class PullRequestPanel {
       .child(this.reactionsRow(t, k, s.fetchedAt))
       .when(this.openThreads.has(k.id) && (k.thread ?? []).length > 0, (el) => el.child(this.threadReplies(k, t)))
       .child(h_flex().gap(2).pt(2)
-        .child(this.small(`address-${i}`, "Send to Claude", () => this.send(PROMPTS.address(s, [k])), t))
+        .child(this.small(`address-${i}`, "Send to the agent", () => this.send(PROMPTS.address(s, [k])), t))
         .child(this.small(`reply-${i}`, "Reply", (cx) => this.startReply(k, cx), t))
         .child(this.small(`resolve-${i}`, "Resolve", (cx) => this.act("Resolve", () => gh(["api", "graphql", "-f", "query=mutation($id: ID!) { resolveReviewThread(input: { threadId: $id }) { clientMutationId } }", "-f", `id=${k.threadId}`], home()), cx), t))
         .child(div().flex_1())
@@ -541,7 +541,7 @@ export class PullRequestPanel {
         const on = [autoFix && `Fix ${fix.short}`, autoMerge && "Merge", autoSettle && "Settle"].filter(Boolean);
         return el.child(divider().mt(14)).child(this.heading(`Automatically${on.length ? ` · ${on.join(", ")} on` : ""}`, t, null, { id: "auto-toggle", open: autoOpen, onClick: () => { if (autoOpen) localStorage.setItem("auto.foldedAt", String(Date.now())); localStorage.setItem("auto.open", autoOpen ? "0" : "1"); } }))
           .when(autoOpen, (el) => el.child(v_flex().gap(1)
-            .child(toggle("pr-autofix", "Fix", "Claude fixes failed checks, conflicts and review comments.", autoFix, "wrench", () => {
+            .child(toggle("pr-autofix", "Fix", "The agent fixes failed checks, conflicts and review comments.", autoFix, "wrench", () => {
               const all = { ...(shared("pr.autoFix") ?? {}) };
               if (all[c.s.id]) delete all[c.s.id];
               else all[c.s.id] = { handled: [], rounds: 0, kick: true };
@@ -568,7 +568,7 @@ export class PullRequestPanel {
           .when(failedRuns.length > 0, (el) => el.child(this.small("checks-rerun", "Re-run all", (cx) => this.act("Re-run", async (path) => { for (const id of failedRuns) await gh(["run", "rerun", id, "--failed"], path); }, cx), t))) : null,
         failing.length ? { id: "checks-toggle", open: checksOpen, onClick: () => localStorage.setItem("checks.open", checksOpen ? "0" : "1") } : null)))
       .children(checksOpen ? failing.map(checkRow) : [])
-      .child(this.heading(`Comments · ${s.comments.length} unresolved`, t, shownComments.length > 1 ? h_flex().gap(2).child(this.small("comments-address", "Send all to Claude", () => this.send(PROMPTS.address(s, shownComments)), t)) : null))
+      .child(this.heading(`Comments · ${s.comments.length} unresolved`, t, shownComments.length > 1 ? h_flex().gap(2).child(this.small("comments-address", "Send all to the agent", () => this.send(PROMPTS.address(s, shownComments)), t)) : null))
       .when(!s.comments.length, (el) => el.child(div().text_size(12).text_color(t.dim).child("No unresolved comments.")))
       .when(bots.length > 0, (el) => el.child(h_flex().gap(4).pb(8).child(whoChip("all", "All", s.comments.length)).child(whoChip("humans", "Humans", s.comments.length - bots.length)).child(whoChip("bots", "Bots", bots.length))))
       .when(s.comments.length > 0 && !shownComments.length, (el) => el.child(div().text_size(12).text_color(t.dim).child(who === "bots" ? "No comments from bots." : "No comments from humans.")))
