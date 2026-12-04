@@ -5,7 +5,7 @@
 # It links the layout and themes into ~/.config/herdr-app, and VERSION and CHANGELOG.md
 # into ~/.config/herdr-app/firehouse. It copies the mods, because Herdr reloads copied mods
 # but not linked ones, and links the skills into ~/.claude/skills/firehouse for Claude Code
-# and into ~/.config/opencode/skills/<name> for opencode, which reads one skill per folder.
+# and into ~/.agents/skills/<name>, one skill per folder, which opencode and other agents read.
 # It merges the Firehouse keys into your keys.json, because Herdr reads that file as the whole
 # key map: a link to the Firehouse keys alone would drop the Herdr defaults.
 
@@ -14,7 +14,8 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 HERDR="${HERDR_APP_HOME:-$HOME/.config/herdr-app}"
 SKILLS="$HOME/.claude/skills/firehouse"
-OPENCODE_SKILLS="${XDG_CONFIG_HOME:-$HOME/.config}/opencode/skills"
+AGENT_SKILLS="$HOME/.agents/skills"
+OLD_OPENCODE_SKILLS="${XDG_CONFIG_HOME:-$HOME/.config}/opencode/skills"
 FORCE="${FORCE:-0}"
 SYNC_ONLY=0
 
@@ -126,5 +127,9 @@ merge_keys
 echo "==> Skills"
 link "$ROOT/skills/firehouse" "$SKILLS"
 for skill in "$ROOT"/skills/firehouse/skills/*/; do
-  link "${skill%/}" "$OPENCODE_SKILLS/$(basename "$skill")"
+  name="$(basename "$skill")"
+  link "${skill%/}" "$AGENT_SKILLS/$name"
+  # An earlier version linked them into the opencode folder. That copy would load twice.
+  old="$OLD_OPENCODE_SKILLS/$name"
+  if [[ -L "$old" && "$(readlink "$old")" == "${skill%/}" ]]; then rm "$old"; echo "  removed  ${old/#$HOME/~}"; fi
 done

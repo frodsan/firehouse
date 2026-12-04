@@ -27,7 +27,7 @@ disable-model-invocation: true
 ## 4. Fix the conflicts
 
 - Keep the intent of both sides.
-- For generated files, use the generators that the repo's CLAUDE.md or docs name. Never edit a generated file by hand.
+- For generated files, use the generators that the repo's AGENTS.md, CLAUDE.md or docs name. Never edit a generated file by hand.
 - If a conflict is not clear, run `git merge --abort` and ask, with the files and hunks.
 
 ## 5. Check, commit, push

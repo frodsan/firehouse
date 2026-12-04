@@ -1,0 +1,32 @@
+# Firehouse
+
+The instructions for coding agents that work in this repo. `CLAUDE.md` imports this file for Claude Code.
+
+Firehouse is a Herdr layout for running many Claude Code sessions on git repos. The repo has the same folders as `~/.config/herdr-app`: `layouts/`, `mods/`, `themes/`, `keys.json` and `firehouse/`. The Claude skills are in `skills/firehouse`. `RECIPE.md` describes how everything works.
+
+## Keep work and secrets out
+
+This repo is public. Everything in it, including commit messages, is published.
+
+- Never put anything from a work project in this repo: company, product, repo or service names, paths, hostnames, URLs, ticket IDs, branch names, people's names or code.
+- Write examples with neutral placeholders, such as `~/Code/app`, `bin/setup` or `me/fix-login`.
+- Never commit a secret: tokens, API keys, passwords, SSH keys, cookies or `.env` files.
+- Never add a screenshot of a window that shows work sessions, chats or terminals.
+- Before each commit, read the diff for any of the above. If you find something, stop and ask.
+
+## Change a mod
+
+After you change a file in `mods/`, and after a pull that changes one, run `dev/install.sh --sync`. It copies the mods into `~/.config/herdr-app/mods`, and Herdr reloads them. It also merges the Firehouse keys into `~/.config/herdr-app/keys.json`. Edit the mods only in this repo, because the sync overwrites the copies. Then run `herdr-app check ~/.config/herdr-app/mods/<mod>` and look for "check passed". `node --check` misses QuickJS parse errors.
+
+## Version
+
+The version is in `VERSION`, and the changes are in `CHANGELOG.md`. Both install into `~/.config/herdr-app/firehouse/`, where the mods read them. The sessions mod shows a "What's new" dialog when the version goes up.
+
+- When a commit changes what a Firehouse user sees or does, bump the version in the same commit. Raise the minor number for a feature and the patch number for a fix. Internal changes, like refactors or RECIPE edits, need no bump.
+- Add an entry at the top of `CHANGELOG.md`: `## <version> · <date>`, then one short line for each change, written for the user. Start a fix with "Fix:".
+- Changes since the last bump can share one entry. Bump the version once per push, not once per commit.
+- Push, then tag the commit `v<version>`, push the tag and create a GitHub release named `<version>` with that version's changelog lines. The install prompt reads https://github.com/frodsan/firehouse/releases/latest, so users get a change only once it is in a release.
+
+## Commit
+
+Commit straight to master. Do not create branches.
