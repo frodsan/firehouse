@@ -480,11 +480,14 @@ async function checkAgents() {
   for (const id of AGENT_ORDER) found[id] = (await shellRun(`command -v ${AGENTS[id].bin} >/dev/null 2>&1`, []).catch(() => null))?.code === 0;
   if (found.opencode) {
     // The models with their names and effort levels, which opencode calls variants, and its default model.
-    const r = await shellRun("opencode api GET /api/model 2>/dev/null", []).catch(() => null);
+    // The model list is long, about 12 KB with each effort's settings, so it goes through a file, not the command output.
+    const listFile = `${appHome()}/data/opencode-models.json`;
+    await shellRun('opencode api GET /api/model > "$1" 2>/dev/null', [listFile]).catch(() => null);
+    const list = await readTextFile(listFile).catch(() => null);
     const d = await shellRun("opencode api GET /api/model/default 2>/dev/null", []).catch(() => null);
     let models = [];
     let fallback = null;
-    try { models = (JSON.parse(r?.stdout || "{}").data ?? []).map((m) => ({ ref: `${m.providerID}/${m.id}`, name: m.name || m.id, efforts: (m.variants ?? []).map((v) => v.id).filter((v) => v && v !== "none") })); } catch {}
+    try { models = (JSON.parse(list || "{}").data ?? []).map((m) => ({ ref: `${m.providerID}/${m.id}`, name: m.name || m.id, efforts: (m.variants ?? []).map((v) => v.id).filter((v) => v && v !== "none") })); } catch {}
     try { const m = JSON.parse(d?.stdout || "{}").data; if (m) fallback = { ref: `${m.providerID}/${m.id}`, name: m.name || m.id }; } catch {}
     found.opencodeModels = models;
     found.opencodeDefault = fallback;
