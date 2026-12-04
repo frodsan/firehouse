@@ -31,6 +31,7 @@ const COMMENTS_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) { pullRequest(number: $number) {
     commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { nodes { __typename ... on CheckRun { name status conclusion detailsUrl startedAt completedAt checkSuite { workflowRun { workflow { name } } } } ... on StatusContext { context state targetUrl } } } } } } }
     reviews(states: PENDING, first: 1) { nodes { id comments { totalCount } } }
+    suggestedReviewers { reviewer { login } }
     reviewThreads(first: 100) { nodes { id isResolved isOutdated path line diffSide comments(first: 50) { nodes { id url state author { __typename login } body createdAt reactionGroups { content viewerHasReacted reactors { totalCount } } } } } }
     timelineItems(last: 60, itemTypes: [PULL_REQUEST_REVIEW, ISSUE_COMMENT]) {
       nodes {
@@ -263,6 +264,14 @@ export default class Reviews extends View {
       this.toggled = new Set();
       this.newComment = TextareaState.new({ placeholder: "Leave a comment", rows: 3 });
       this.fileSearch = InputState.new({ placeholder: "Filter files…" });
+      this.reviewerInput = InputState.new({ placeholder: "Add a reviewer: login, or org/team" });
+      this.reviewerInput.on("submit", (_e, cx) => {
+        const name = this.reviewerInput.value().trim();
+        const shown = this.reviewerShown ?? [];
+        const first = this.reviewerMatches?.text === name ? shown[Math.min(this.reviewerPick ?? 0, shown.length - 1)]?.value : null;
+        if (name && this.pr) this.addReviewer(this.pr, first ?? name, cx);
+      });
+      this.reviewerInput.on("change", (_e, cx) => this.searchReviewers(cx));
       this.fileSearch.on("change", (_e, cx) => cx.notify());
       this.newComment.on("change", (_e, cx) => cx.notify());
       this.reviewBody = TextareaState.new({ placeholder: "Leave a comment", rows: 4 });
@@ -697,7 +706,7 @@ export default class Reviews extends View {
           const owners = ownersOf(rules, file.filename);
           return { ...file, owners, mine: owners.some((o) => me.mine.has(o)), viewed: viewed.states[file.filename] === "VIEWED", threads: threads.filter((th) => th.path === file.filename) };
         });
-        this.details[key] = { files: list, hasRules: rules.length > 0, activity, checks, threads, prId: viewed.id, pending: data?.reviews?.nodes?.[0] ? { id: data.reviews.nodes[0].id, count: data.reviews.nodes[0].comments?.totalCount ?? 0 } : null, loadedComments: Boolean(data) };
+        this.details[key] = { files: list, hasRules: rules.length > 0, activity, checks, threads, prId: viewed.id, pending: data?.reviews?.nodes?.[0] ? { id: data.reviews.nodes[0].id, count: data.reviews.nodes[0].comments?.totalCount ?? 0 } : null, loadedComments: Boolean(data), suggested: (data?.suggestedReviewers ?? []).map((x) => x.reviewer?.login).filter(Boolean) };
       } catch (error) {
         this.details[key] = previous ? { ...previous, stale: false } : { error: String(error.message ?? error) };
       }
@@ -1028,7 +1037,7 @@ export default class Reviews extends View {
       .child(card("comments", "Comments", threadNote, null, segments([[threads.length - open, t.done], [open, t.dim]]), () => { this.tab = "files"; localStorage.setItem("tab", "files"); this.fileFilter = open ? "unresolved" : this.fileFilter; this.toggled = new Set(); }, threads.length ? `${threads.length - open} resolved, ${open} unresolved` : null))
       .child(div().w(1).h_full().flex_none().bg(t.border))
       .child(card("approvals", "Approvals", approvalNote, changes ? t.blocked : null, segments([[approved, t.done], [changes, t.blocked], [missing, t.dim]]), () => { this.approvalsOpen = !this.approvalsOpen; }));
-    const panel = this.reviewersPanel(t, pr, cx);
+    const panel = this.reviewersPanel(t, pr, cx, details);
     return v_flex().rounded(10).border_1().border_color(t.border).overflow_hidden()
       .child(bar)
       .when(Boolean(this.approvalsOpen), (el) => el.child(div().h(1).bg(t.border)).child(panel));
@@ -1052,7 +1061,7 @@ export default class Reviews extends View {
   // The reviewers, laid out like GitHub's Reviewers list: each team with the people who reviewed for it and
   // its members who still have to review, then the people on their own. A dot waits for a review, an icon
   // shows the latest one.
-  reviewersPanel(t, pr, cx) {
+  reviewersPanel(t, pr, cx, details) {
     const reviews = pr.reviews ?? [];
     // Lists saved before teams had their own field name them "team <slug>".
     const requested = (pr.requested ?? []).map((q) => q.team || !q.name.startsWith("team ") ? q : { ...q, team: { slug: q.name.slice(5), name: null } });
@@ -1105,9 +1114,103 @@ export default class Reviews extends View {
     const alone = [...users.values()].filter((u) => !u.teams.some((slug) => teams.has(slug)));
     alone.sort((a, b) => Number(a.bot) - Number(b.bot));
     for (const u of alone) rows.push(userRow(u, false, false));
+    // Add reviewers: GitHub's suggestions as chips, and a box for a login or org/team.
+    const taken = new Set([...users.keys(), pr.author, this.login].filter(Boolean));
+    const suggested = (details?.suggested ?? []).filter((login) => !taken.has(login)).slice(0, 6);
+    const adding = this.addingReviewer;
+    const add = v_flex().mx(14).mt(4).mb(6).pt(10).gap(8).border_t_1().border_color(t.border)
+      .when(suggested.length > 0, (el) => el.child(h_flex().gap(6).items_center().flex_wrap()
+        .child(div().text_size(11.5).text_color(t.dim).child("Suggested"))
+        .children(suggested.map((login) => h_flex().id(`suggest-${login}`).h(22).px(8).gap(4).items_center().rounded(11).border_1().border_color(t.border)
+          .text_size(12).text_color(t.muted).cursor_pointer().hover((st) => st.bg(t.hover).text_color(t.foreground))
+          .tooltip(`Ask ${login} for a review`).on_click((_e, cx) => this.addReviewer(pr, login, cx))
+          .child("+").child(login)))))
+      .child(h_flex().id("reviewer-box").h(28).px(8).gap(8).items_center().rounded(7).border_1().border_color(t.input).bg(t.background)
+        // Up and Down move through the matches, Escape closes them. Enter, in the input, adds the highlighted one.
+        .on_key_down((e, cx) => {
+          const n = (this.reviewerShown ?? []).length;
+          if (e.key === "escape" && this.reviewerMatches) { this.reviewerMatches = null; cx.stop_propagation(); cx.notify(); }
+          else if ((e.key === "down" || e.key === "up") && n) {
+            this.reviewerPick = ((this.reviewerPick ?? 0) + (e.key === "down" ? 1 : n - 1)) % n;
+            cx.stop_propagation(); cx.notify();
+          }
+        })
+        .child(Input.new(this.reviewerInput).flex_1().h_full().text_size(12.5).text_color(t.foreground))
+        .child(adding ? svg(SICON("spinner")).size(12).flex_none().text_color(t.dim).spin(900) : div().flex_none().text_size(11).text_color(t.dim).child("Enter")))
+      .map((el) => {
+        const typed = this.reviewerInput.value().trim();
+        const m = this.reviewerMatches;
+        if (!typed || !m) { this.reviewerShown = []; return el; }
+        const list = m.list.filter((x) => !taken.has(x.value));
+        this.reviewerShown = list;
+        const pick = Math.min(this.reviewerPick ?? 0, Math.max(0, list.length - 1));
+        return el.child(v_flex().rounded(7).border_1().border_color(t.border).bg(t.popover).py(3)
+          .when(!list.length, (el) => el.child(div().px(10).py(5).text_size(12).text_color(t.dim).child(m.text === typed ? "No one matches. Enter asks GitHub anyway." : "Searching…")))
+          .children(list.map((x, i) => h_flex().id(`match-${x.value}`).h(26).px(10).gap(8).items_center().text_size(12.5).cursor_pointer()
+            .when(i === pick, (el) => el.bg(t.selected)).when(i !== pick, (el) => el.hover((st) => st.bg(t.hover)))
+            .on_click((_e, cx) => this.addReviewer(pr, x.value, cx))
+            .child(div().flex_none().text_color(t.foreground).font_medium().child(x.label))
+            .child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(x.note))
+            .when(Boolean(x.team), (el) => el.child(div().flex_none().px(5).rounded(4).bg(t.raised).text_size(10.5).text_color(t.muted).child("team"))))));
+      });
     return v_flex().py(6)
       .children(rows)
-      .when(!rows.length, (el) => el.child(div().px(14).py(8).text_size(12.5).text_color(t.dim).child("No reviewers yet.")));
+      .when(!rows.length, (el) => el.child(div().px(14).py(8).text_size(12.5).text_color(t.dim).child("No reviewers yet.")))
+      .when(pr.state !== "MERGED" && pr.state !== "CLOSED", (el) => el.child(add));
+  }
+
+  // Search as you type: the repo's assignable people and the org's teams, 250 ms after the last key.
+  searchReviewers(cx) {
+    const pr = this.pr;
+    const text = this.reviewerInput.value().trim().replace(/^@/, "");
+    const seq = (this.reviewerSeq ?? 0) + 1;
+    this.reviewerSeq = seq;
+    this.reviewerPick = 0;
+    if (!pr || !text) { this.reviewerMatches = null; cx.notify(); return; }
+    cx.timer.after(250, (cx) => {
+      if (this.reviewerSeq !== seq) return;
+      cx.spawn(async (cx) => {
+        const [owner, name] = pr.repo.split("/");
+        const query = "query($owner: String!, $name: String!, $q: String!) { repository(owner: $owner, name: $name) { assignableUsers(query: $q, first: 8) { nodes { login name } } } organization(login: $owner) { teams(query: $q, first: 5) { nodes { slug name } } } }";
+        // A personal repo has no organization, so GitHub answers with an error next to the people. Both are read.
+        const r = await exec("gh", ["api", "graphql", "-f", `query=${query}`, "-f", `owner=${owner}`, "-f", `name=${name}`, "-f", `q=${text}`]).catch(() => null);
+        if (this.reviewerSeq !== seq) return;
+        let data = {};
+        try { data = JSON.parse(r?.stdout || "{}").data ?? {}; } catch { data = {}; }
+        const people = (data.repository?.assignableUsers?.nodes ?? []).map((u) => ({ value: u.login, label: u.login, note: u.name || "" }));
+        const teams = (data.organization?.teams?.nodes ?? []).map((tm) => ({ value: `${owner}/${tm.slug}`, label: `${owner}/${tm.slug}`, note: tm.name || "", team: true }));
+        const exact = (x) => x.value.toLowerCase() === text.toLowerCase() || x.value.toLowerCase().endsWith(`/${text.toLowerCase()}`);
+        const list = [...people, ...teams].sort((a, b) => Number(exact(b)) - Number(exact(a)));
+        this.reviewerMatches = { text: this.reviewerInput.value().trim(), list };
+        cx.notify();
+      });
+    });
+  }
+
+  // Asks a person, or a team written as org/team, for a review.
+  addReviewer(pr, name, cx) {
+    if (this.addingReviewer) return;
+    const clean = name.replace(/^@/, "").trim();
+    const team = clean.includes("/") ? clean.split("/").pop() : null;
+    this.addingReviewer = clean;
+    cx.notify();
+    cx.spawn(async (cx) => {
+      const r = await exec("gh", ["api", "-X", "POST", `repos/${pr.repo}/pulls/${pr.number}/requested_reviewers`, "-f", team ? `team_reviewers[]=${team}` : `reviewers[]=${clean}`]).catch(() => null);
+      this.addingReviewer = null;
+      if (r?.code !== 0) {
+        notify({ title: `Could not add ${clean}`, body: (r?.stderr ?? "").trim().split("\n").pop() || "GitHub refused the request.", level: "error" });
+        cx.notify();
+        return;
+      }
+      notify({ title: `Asked ${clean} for a review`, level: "success", timeout: 3000 });
+      this.reviewerInput.set_value("");
+      this.reviewerMatches = null;
+      const entry = team ? { name: `team ${team}`, owner: false, team: { slug: team, name: null } } : { name: clean, owner: false, team: null };
+      const list = shared("reviews.list");
+      if (list?.items) setShared("reviews.list", { ...list, items: list.items.map((p) => p.url === pr.url ? { ...p, requested: [...(p.requested ?? []), entry] } : p) });
+      setShared("reviews.refresh", Date.now());
+      cx.notify();
+    });
   }
 
   // Asks a reviewer for a new review, like GitHub's re-request button.
