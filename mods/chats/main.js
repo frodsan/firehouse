@@ -2,7 +2,7 @@ import { View, div } from "gpui-kit";
 import { spaces, theme, props } from "herdr";
 
 import { AGENTS, agentOfChat, defaultAgent } from "./agents.js";
-import { readChats, spaceLinks, lastChange, keepDays } from "./store.js";
+import { readChats, spaceLinks, lastChange } from "./store.js";
 import { startWatch } from "./watch.js";
 import { list } from "./ui/list.js";
 
@@ -68,7 +68,6 @@ export default class Chats extends View {
       }),
       hovered: this.hover,
       onHover: (key) => this.hovering(key),
-      keepLabel: keepLabel(),
     };
   }
 
@@ -76,24 +75,4 @@ export default class Chats extends View {
     if (props()?.watch) return div();
     return list(this.context());
   }
-}
-
-function durationLabel(days) {
-  let left = Math.round(days * 1440);
-  const parts = [];
-  for (const [unit, size] of [
-    ["day", 1440],
-    ["hour", 60],
-    ["minute", 1],
-  ]) {
-    const n = Math.floor(left / size);
-    if (n) parts.push(`${n} ${unit}${n === 1 ? "" : "s"}`);
-    left -= n * size;
-  }
-
-  return parts.join(" ") || "1 minute";
-}
-
-function keepLabel() {
-  return durationLabel(keepDays());
 }
