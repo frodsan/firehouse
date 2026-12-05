@@ -1,61 +1,17 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { spaces, panes, run, exec, theme, shared, setShared, nextCommand, props, openOverlay, hc } from "herdr";
+import { spaces, run, theme, shared, props } from "herdr";
 
-import { AGENTS, agentOfChat, agentOfPane, defaultAgent, isAgentPane, quickAsk } from "./agents.js";
-import { DAY, durationLabel, ago, cut, plainText, titleFromAnswer, confirmHeight } from "./utils.js";
-import {
-  CHATS_CWD,
-  ensureChatsFolder,
-  readChats,
-  addChat,
-  saveNames,
-  saveTitle,
-  setArchived,
-  moveChats,
-  forgetChat,
-  spaceLinks,
-  spaceOf,
-  linkSpace,
-  isChatSpace,
-  pendingOpens,
-  queueOpen,
-  setPendingOpens,
-  queueRemoval,
-  takeRemovals,
-  announceChange,
-  lastChange,
-} from "./store.js";
-function agentPane(s, ps) {
-  const tabs = new Set((s.tabs ?? []).map((t) => t.id));
-  return ps.find((p) => tabs.has(p.tab) && p.terminal && isAgentPane(p));
-}
+import { AGENTS, agentOfChat, defaultAgent } from "./agents.js";
+import { durationLabel, ago } from "./utils.js";
+import { readChats, spaceLinks, request, lastChange } from "./store.js";
+import { startWatch } from "./watch.js";
 
-const keepDays = () => (shared("firehouse.settings") ?? {}).archivedDays ?? 7;
-const keepLabel = () => durationLabel(keepDays());
-const agentRunning = (p) => isAgentPane(p) || p.status != null;
-
-async function trashChat(id) {
-  await agentOfChat((await readChats())[id]).remove(id);
-  await forgetChat(id);
-}
-
-const TITLE_PROMPT =
-  "You name chat conversations. Reply with only a title of 3 to 6 words, in sentence case, that says what this first message asks about. No quotes, no trailing period, nothing else.";
-
-async function firstStartSinceBoot(key) {
-  const r = await exec("sysctl", ["-n", "kern.boottime"]).catch(() => null);
-  const boot = r?.stdout.match(/sec = (\d+)/)?.[1];
-  if (!boot) return false;
-  const seen = shared(key);
-  if (seen === boot) return false;
-  setShared(key, boot);
-  return seen != null;
-}
+const keepLabel = () => durationLabel(shared("firehouse.settings")?.archivedDays ?? 7);
 
 export default class Chats extends View {
   init(_props, cx) {
-    if (props()?.watch) return this.initWatch(cx);
+    if (props()?.watch) return startWatch(cx);
     this.hover = null;
     cx.spawn(async (cx) => this.loadChats(cx));
     cx.timer.every(10000, (cx) => this.loadChats(cx));
@@ -65,116 +21,6 @@ export default class Chats extends View {
       this.changed = lastChange();
       this.loadChats(cx);
     });
-  }
-
-  initWatch(cx) {
-    this.ranAgent = new Set();
-    cx.timer.every(500, () => this.adoptCreated());
-    cx.timer.every(1000, () => this.closeExited());
-    cx.timer.every(10000, (cx) => {
-      this.nameChatSpaces();
-      cx.spawn(async () => {
-        await this.titleChats().catch(() => null);
-      });
-    });
-    cx.spawn(async () => this.purgeArchived());
-    cx.timer.every(600000, () => {
-      this.purgeArchived();
-    });
-    cx.timer.after(8000, () => {
-      this.resumeAfterBoot().catch(() => null);
-    });
-    cx.spawn(async (cx) => {
-      for (;;) {
-        const command = await nextCommand();
-        try {
-          if (command === "new") this.newChat(cx);
-          else if (command === "remove") await this.removePending();
-        } catch {}
-      }
-    });
-  }
-
-  async resumeAfterBoot() {
-    if (!(await firstStartSinceBoot("chats.bootResumed"))) return;
-    const ps = panes();
-    for (const [chat, spaceId] of Object.entries(spaceLinks())) {
-      const space = spaces().find((s) => s.id === spaceId);
-      if (!space) continue;
-      const tabs = new Set(space.tabs.map((tab) => tab.id));
-      const own = ps.filter((p) => tabs.has(p.tab));
-      if (own.some(agentRunning) || own.length !== 1 || !own[0].terminal) continue;
-      const agent = agentOfChat((await readChats())[chat]);
-      if (await agent.exists(chat)) hc(["send", own[0].terminal, (await agent.openArgv(chat)).join(" ")]);
-    }
-  }
-
-  async titleChats() {
-    if (this.titling) return;
-    this.titling = true;
-    try {
-      const meta = await readChats();
-      for (const [id, m] of Object.entries(meta)) {
-        const agent = agentOfChat(m);
-        if (m.titled || m.archivedAt || agent.titlesItself) continue;
-        const text = plainText(await agent.firstMessage(id));
-        if (!text) continue;
-        const answer = await quickAsk(agent, `${TITLE_PROMPT}\n\n<message>\n${text.slice(0, 2000)}\n</message>`);
-        const title = titleFromAnswer(answer);
-        if (!title) continue;
-        await saveTitle(id, title);
-        const spaceId = spaceOf(id);
-        if (spaces().some((sp) => sp.id === spaceId)) run("space.rename", { id: spaceId, name: title });
-        announceChange();
-      }
-    } finally {
-      this.titling = false;
-    }
-  }
-
-  closeExited() {
-    const links = Object.entries(spaceLinks());
-    const ps = panes();
-    for (const [chat, spaceId] of links) {
-      const space = spaces().find((s) => s.id === spaceId);
-      if (!space) {
-        this.ranAgent.delete(spaceId);
-        continue;
-      }
-      const tabs = new Set(space.tabs.map((tab) => tab.id));
-      const own = ps.filter((p) => tabs.has(p.tab));
-      if (own.some(agentRunning)) {
-        this.ranAgent.add(space.id);
-        continue;
-      }
-      if (!this.ranAgent.has(space.id) || own.length !== 1 || !own[0].terminal) continue;
-      this.ranAgent.delete(space.id);
-      run("space.close", { id: space.id, confirmed: true });
-      setArchived(chat, true).catch(() => null);
-    }
-  }
-
-  async purgeArchived() {
-    const meta = await readChats();
-    const cutoff = Date.now() - keepDays() * DAY;
-    for (const [id, m] of Object.entries(meta)) {
-      if (m.archivedAt && m.archivedAt < cutoff) await trashChat(id);
-    }
-  }
-
-  adoptCreated() {
-    const pending = pendingOpens();
-    if (!pending.length) return;
-    const linked = new Set(Object.values(spaceLinks()));
-    const left = pending.filter((p) => {
-      if (Date.now() - p.at > 120000) return false;
-      const space = spaces().find((s) => s.named && s.name === p.name && isChatSpace(s) && !linked.has(s.id));
-      if (!space) return true;
-      linkSpace(p.chat, space.id);
-      linked.add(space.id);
-      return false;
-    });
-    if (left.length !== pending.length) setPendingOpens(left);
   }
 
   hovering(key) {
@@ -191,149 +37,27 @@ export default class Chats extends View {
     return (el) => (this.hover !== key ? el.invisible() : el);
   }
 
-  nameChatSpaces() {
-    const ps = panes();
-    const links = Object.entries(spaceLinks());
-    const names = {};
-    for (const sp of spaces().filter((s) => isChatSpace(s) && s.name === "New chat")) {
-      const pane = agentPane(sp, ps);
-      const name = pane ? agentOfPane(pane)?.nameFromPaneTitle(pane.title) : null;
-      if (!name) continue;
-      run("space.rename", { id: sp.id, name });
-      const chat = links.find(([, spaceId]) => spaceId === sp.id)?.[0];
-      if (chat) names[chat] = name;
-    }
-    if (Object.keys(names).length) saveNames(names).catch(() => null);
-  }
-
   async loadChats(cx) {
     if (this.chatsLoading) return;
     this.chatsLoading = true;
     try {
-      await ensureChatsFolder();
-      let meta = await readChats();
-      const found = {};
-      for (const agentId of new Set([defaultAgent().id, ...Object.values(meta).map((m) => agentOfChat(m).id)])) {
-        found[agentId] = await AGENTS[agentId].list();
+      const chats = await readChats();
+      const lastUsed = {};
+      for (const id of new Set([defaultAgent().id, ...Object.values(chats).map((c) => agentOfChat(c).id)])) {
+        for (const c of await AGENTS[id].list()) if (AGENTS[id].showsUntracked || chats[c.id]) lastUsed[c.id] = c.at;
       }
-
-      // A chat whose space is open but whose conversation is gone takes the newest one started after it that no
-      // chat has.
-      const live = new Set(spaces().map((sp) => sp.id));
-      const claimed = new Set(Object.keys(meta));
-      const moves = [];
-      for (const [agentId, conversations] of Object.entries(found)) {
-        if (!AGENTS[agentId].idsMove) continue;
-        const known = new Set(conversations.map((c) => c.id));
-        const lost = Object.entries(meta)
-          .filter(([id, m]) => agentOfChat(m).id === agentId && !known.has(id) && m.createdAt && live.has(spaceOf(id)))
-          .sort((a, b) => b[1].createdAt - a[1].createdAt);
-        for (const [id, m] of lost) {
-          const next = conversations
-            .filter((c) => !claimed.has(c.id) && c.at >= m.createdAt)
-            .sort((a, b) => b.at - a.at)[0];
-          if (!next) continue;
-          claimed.add(next.id);
-          moves.push([id, next.id]);
-        }
-      }
-      if (moves.length) meta = await moveChats(moves);
-
-      const shown = Object.entries(found).flatMap(([agentId, list]) =>
-        list.filter((c) => AGENTS[agentId].showsUntracked || meta[c.id]).map((c) => ({ ...c, agentId })),
-      );
-
-      const names = {};
-      for (const c of shown) {
-        if (meta[c.id]?.name && meta[c.id].name !== "New chat") continue;
-        const text = plainText(c.title ?? (await AGENTS[c.agentId].title(c.id)));
-        if (text) names[c.id] = cut(text);
-      }
-      if (Object.keys(names).length) meta = await saveNames(names);
-      for (const [id, spaceId] of Object.entries(spaceLinks())) {
-        const name = meta[id]?.name;
-        const space = spaces().find((sp) => sp.id === spaceId);
-        if (space?.name === "New chat" && name && name !== "New chat") run("space.rename", { id: spaceId, name });
-      }
-
-      const lastUsed = Object.fromEntries(shown.map((c) => [c.id, c.at]));
-      this.chats = [...new Set([...Object.keys(lastUsed), ...Object.keys(meta)])]
+      this.chats = [...new Set([...Object.keys(lastUsed), ...Object.keys(chats)])]
         .map((id) => ({
           id,
-          at: lastUsed[id] ?? meta[id]?.updatedAt ?? meta[id]?.createdAt ?? 0,
-          name: meta[id]?.name ?? "New chat",
-          agent: meta[id]?.agent,
-          archivedAt: meta[id]?.archivedAt ?? null,
+          at: lastUsed[id] ?? chats[id]?.updatedAt ?? chats[id]?.createdAt ?? 0,
+          name: chats[id]?.name ?? "New chat",
+          archivedAt: chats[id]?.archivedAt ?? null,
         }))
         .sort((a, b) => b.at - a.at);
     } finally {
       this.chatsLoading = false;
       cx.notify();
     }
-  }
-
-  async openChat(chat) {
-    if (chat.archivedAt) {
-      chat.archivedAt = null;
-      await setArchived(chat.id, false);
-    }
-    const spaceId = spaceOf(chat.id);
-    const existing = spaces().find((sp) => sp.id === spaceId);
-    if (existing) return run("space.select", { id: existing.id });
-    await ensureChatsFolder();
-    queueOpen(chat.name, chat.id);
-    const agent = agentOfChat((await readChats())[chat.id]);
-    run("space.new", { name: chat.name, folder: CHATS_CWD(), argv: await agent.openArgv(chat.id) });
-  }
-
-  confirmRemove(chat) {
-    queueRemoval(chat.id);
-    const detail = `Herdr closes “${chat.name}” and deletes its conversation.${agentOfChat(chat).trashes ? " It goes to the Trash." : ""}`;
-    openOverlay({
-      mod: "confirm",
-      kind: "dialog",
-      width: 420,
-      height: confirmHeight(detail),
-      props: {
-        title: "Remove chat?",
-        detail,
-        command: { name: "chats.remove", args: {} },
-      },
-    });
-  }
-
-  // chats.removing holds one chat id, or a list from Remove all in Archived.
-  async removePending() {
-    const ids = takeRemovals();
-    if (!ids.length) return;
-    for (const id of ids) {
-      const spaceId = spaceOf(id);
-      if (spaces().some((sp) => sp.id === spaceId)) run("space.close", { id: spaceId, confirmed: true });
-      await trashChat(id);
-    }
-    announceChange();
-  }
-
-  archiveChat(chat, cx) {
-    cx.spawn(async (cx) => {
-      const spaceId = spaceOf(chat.id);
-      if (spaces().some((sp) => sp.id === spaceId)) run("space.close", { id: spaceId, confirmed: true });
-      await setArchived(chat.id, true);
-      await this.loadChats(cx);
-    });
-  }
-
-  newChat(cx) {
-    cx.spawn(async (cx) => {
-      await ensureChatsFolder();
-      const agent = defaultAgent();
-      const id = agent.newId();
-      await addChat(id, agent.id);
-      // chats.new runs in the background copy, so tell the list copy to reload now, not on its 10s timer.
-      announceChange();
-      await this.openChat({ id, name: "New chat" });
-      await this.loadChats(cx);
-    });
   }
 
   chatsList(t, cx) {
@@ -360,7 +84,7 @@ export default class Chats extends View {
         .when(on, (el) => el.bg(t.selected))
         .when(!on, (el) => el.hover((st) => st.bg(t.hover)))
         .on_click((_e, cx) => {
-          this.openChat(chat).catch(() => null);
+          request({ do: "open", id: chat.id });
           cx.notify();
         })
         .child(
@@ -410,7 +134,7 @@ export default class Chats extends View {
               .tooltip(`Archive this chat. It is removed after ${keepLabel()}.`)
               .on_click((_e, cx) => {
                 cx.stop_propagation();
-                this.archiveChat(chat, cx);
+                request({ do: "archive", id: chat.id });
               })
               .child(svg("mods/chats/assets/archive.svg").size(11)),
           ),
@@ -427,7 +151,7 @@ export default class Chats extends View {
             .tooltip("Remove this chat")
             .on_click((_e, cx) => {
               cx.stop_propagation();
-              this.confirmRemove(chat);
+              request({ do: "askRemove", ids: [chat.id] });
             })
             .child(svg("mods/workspace-chrome/x.svg").size(11)),
         );
@@ -453,7 +177,7 @@ export default class Chats extends View {
               .cursor_pointer()
               .hover((st) => st.bg(t.hover).text_color(t.foreground))
               .tooltip("New chat")
-              .on_click((_e, cx) => this.newChat(cx))
+              .on_click(() => run("chats.new"))
               .child(svg("mods/chats/assets/plus.svg").size(13)),
           ),
       )
@@ -514,23 +238,7 @@ export default class Chats extends View {
             .tooltip("Remove all archived chats now")
             .on_click((_e, cx) => {
               cx.stop_propagation();
-              queueRemoval(archived.map((chat) => chat.id));
-              const n = archived.length;
-              const trashing = [
-                ...new Set(archived.filter((c) => agentOfChat(c).trashes).map((c) => agentOfChat(c).name)),
-              ];
-              const detail = `Herdr deletes ${n === 1 ? "its conversation" : "their conversations"}.${trashing.length ? ` ${trashing.join(" and ")} conversations go to the Trash.` : ""}`;
-              openOverlay({
-                mod: "confirm",
-                kind: "dialog",
-                width: 420,
-                height: confirmHeight(detail),
-                props: {
-                  title: `Remove ${n} archived ${n === 1 ? "chat" : "chats"}?`,
-                  detail,
-                  command: { name: "chats.remove", args: {} },
-                },
-              });
+              request({ do: "askRemove", ids: archived.map((chat) => chat.id), archived: true });
             })
             .child("Remove all"),
         ),

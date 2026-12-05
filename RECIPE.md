@@ -91,6 +91,8 @@ Type is Herdr's UI font. Sidebar rows are 13px, meta lines 11px to 12px.
 
 **Chats.** A new chat opens a space in `data/chats/workspace` running `claude --session-id <uuid>`. Opening a closed chat runs `claude --resume <uuid>`. The background copy names each chat once from its first message with `claude -p` and the Text generation settings, and marks it `titled`. When Claude exits, the space closes and the chat moves to Archived. Opening an archived chat restores it. After the archived chats setting, 7 days by default, an archived chat's conversation moves to `~/.Trash`.
 
+The chats mod runs as two copies. The list copy, in the sidebar, reads the chats and draws them, and asks for every change through the `chats.requests` queue in `store.js`, then the `chats.requests` command: open, archive, and askRemove, which opens the confirm dialog. The + button sends `chats.new`, as the shortcut and the palette do. The watch copy, in a hidden block, does all the work in `watch.js`: the requests and commands, and jobs that link a new chat to its space, archive a chat whose agent exited, name and move chats from their conversations, ask the model for titles, purge old archived chats, and resume chats after a restart. Claude Code names its project folder after the real path of the chats folder, so `agents.js` resolves links with `pwd -P`.
+
 **Custom commands.** The palette's "Edit custom commands…" opens an editor of title and shell command pairs. Each one becomes a palette entry that opens a terminal on the right running the command in the login shell.
 
 ## Built from

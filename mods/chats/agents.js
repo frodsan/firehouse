@@ -25,8 +25,16 @@ const paneName = (title, prefix, ownName) => {
   return name && !ownName.test(name) ? name : null;
 };
 
-const claudeFolder = () => `${home()}/.claude/projects/${CHATS_CWD().replace(/[^A-Za-z0-9]/g, "-")}`;
-const claudeFile = (id) => `${claudeFolder()}/${id}.jsonl`;
+// Claude Code names a project folder after the real path of its folder, with links resolved.
+let realChatsFolder = null;
+async function claudeFolder() {
+  if (!realChatsFolder) {
+    const r = await exec("sh", ["-c", 'cd "$1" 2>/dev/null && pwd -P', "sh", CHATS_CWD()]).catch(() => null);
+    realChatsFolder = r?.stdout.trim() || null;
+  }
+  return `${home()}/.claude/projects/${(realChatsFolder ?? CHATS_CWD()).replace(/[^A-Za-z0-9]/g, "-")}`;
+}
+const claudeFile = async (id) => `${await claudeFolder()}/${id}.jsonl`;
 
 const firstLine = (path, text) =>
   exec("sh", ["-c", 'head -c 400000 "$1" 2>/dev/null | grep -m1 -F "$2"', "sh", path, text])
@@ -74,7 +82,7 @@ const claude = {
       "-c",
       'cd "$1" 2>/dev/null && for f in *.jsonl; do [ -f "$f" ] && printf "%s %s\n" "$(date -r "$f" +%s)" "$f"; done',
       "sh",
-      claudeFolder(),
+      await claudeFolder(),
     ]).catch(() => null);
     return (r?.stdout ?? "")
       .split("\n")
@@ -86,9 +94,13 @@ const claude = {
   },
 
   async title(id) {
-    const r = await exec("sh", ["-c", 'grep -F "$2" "$1" | tail -1', "sh", claudeFile(id), '"type":"ai-title"']).catch(
-      () => null,
-    );
+    const r = await exec("sh", [
+      "-c",
+      'grep -F "$2" "$1" | tail -1',
+      "sh",
+      await claudeFile(id),
+      '"type":"ai-title"',
+    ]).catch(() => null);
     try {
       const title = JSON.parse(r?.stdout ?? "").aiTitle;
       if (title) return title;
@@ -97,11 +109,11 @@ const claude = {
   },
 
   async firstMessage(id) {
-    return userMessageText(await firstLine(claudeFile(id), '"type":"user"'));
+    return userMessageText(await firstLine(await claudeFile(id), '"type":"user"'));
   },
 
   async exists(id) {
-    return (await exec("test", ["-f", claudeFile(id)]).catch(() => null))?.code === 0;
+    return (await exec("test", ["-f", await claudeFile(id)]).catch(() => null))?.code === 0;
   },
 
   async openArgv(id) {
@@ -111,7 +123,7 @@ const claude = {
   async remove(id) {
     const script =
       'mkdir -p "$HOME/.Trash" && for p in "$1/$2.jsonl" "$1/$2"; do [ -e "$p" ] && mv "$p" "$HOME/.Trash/chat-$(basename "$p")-$3"; done; true';
-    await exec("sh", ["-c", script, "sh", claudeFolder(), id, String(Date.now())]).catch(() => null);
+    await exec("sh", ["-c", script, "sh", await claudeFolder(), id, String(Date.now())]).catch(() => null);
   },
 };
 

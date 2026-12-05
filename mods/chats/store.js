@@ -1,4 +1,4 @@
-import { exec, shared, setShared, readTextFile, writeTextFile, appHome } from "herdr";
+import { exec, run, shared, setShared, readTextFile, writeTextFile, appHome } from "herdr";
 
 export const CHATS_DIR = () => `${appHome()}/data/chats`;
 export const CHATS_CWD = () => `${CHATS_DIR()}/workspace`;
@@ -8,6 +8,8 @@ const SPACES = "chats.space";
 const PENDING = "chats.pending";
 const REMOVING = "chats.removing";
 const CHANGED = "chats.changed";
+const REQUESTS = "chats.requests";
+const BOOT = "chats.bootResumed";
 
 export async function ensureChatsFolder() {
   await exec("mkdir", ["-p", CHATS_CWD()]);
@@ -81,10 +83,10 @@ export const linkSpace = (chatId, spaceId) => setShared(SPACES, { ...spaceLinks(
 export const isChatSpace = (space) => space.folder === CHATS_CWD() || Object.values(spaceLinks()).includes(space.id);
 
 // A space has no ID until Herdr creates it, so a chat waits here until a space with its name appears.
-export const pendingOpens = () => shared(PENDING) ?? [];
-export const queueOpen = (name, chatId) =>
-  setShared(PENDING, [...pendingOpens(), { name, chat: chatId, at: Date.now() }]);
-export const setPendingOpens = (list) => setShared(PENDING, list);
+export const awaitedSpaces = () => shared(PENDING) ?? [];
+export const awaitSpace = (name, chatId) =>
+  setShared(PENDING, [...awaitedSpaces(), { name, chat: chatId, at: Date.now() }]);
+export const setAwaitedSpaces = (list) => setShared(PENDING, list);
 
 // The confirm dialog can only run a command, so the chats to remove wait here until it does.
 export const queueRemoval = (ids) => setShared(REMOVING, ids);
@@ -97,3 +99,25 @@ export function takeRemovals() {
 
 export const announceChange = () => setShared(CHANGED, Date.now());
 export const lastChange = () => shared(CHANGED);
+
+// A command carries no data, so the list copy queues what it wants done and the watch copy takes it.
+export function request(job) {
+  setShared(REQUESTS, [...(shared(REQUESTS) ?? []), job]);
+  run("chats.requests");
+}
+export function takeRequests() {
+  const jobs = shared(REQUESTS) ?? [];
+  if (jobs.length) setShared(REQUESTS, []);
+  return jobs;
+}
+
+// True once per boot, but not on the first start ever, when nothing ran before to resume.
+export async function firstStartSinceBoot() {
+  const r = await exec("sysctl", ["-n", "kern.boottime"]).catch(() => null);
+  const boot = r?.stdout.match(/sec = (\d+)/)?.[1];
+  if (!boot) return false;
+  const seen = shared(BOOT);
+  if (seen === boot) return false;
+  setShared(BOOT, boot);
+  return seen != null;
+}
