@@ -3,6 +3,21 @@ import { request } from "../store.js";
 import { groupHeader } from "./group_header.js";
 import { row } from "./row.js";
 
+export function archived(ctx, chats) {
+  if (!chats.length) return [];
+  const { t, archivedOpen } = ctx;
+  const head = groupHeader(t, {
+    id: "chats-archived",
+    title: `Archived · ${chats.length}`,
+    open: archivedOpen,
+    tip: `Archived chats are removed after ${ctx.keepLabel}, as set in Firehouse settings`,
+    onToggle: ctx.toggleArchived,
+    action: archivedOpen ? removeAllButton(t, chats) : null,
+  });
+
+  return archivedOpen ? [head, ...chats.map((chat) => row(ctx, chat))] : [head];
+}
+
 function removeAllButton(t, chats) {
   return div()
     .id("chats-archived-remove-all")
@@ -19,19 +34,4 @@ function removeAllButton(t, chats) {
       request({ do: "askRemove", ids: chats.map((chat) => chat.id), archived: true });
     })
     .child("Remove all");
-}
-
-export function archived(ctx, chats) {
-  if (!chats.length) return [];
-  const { t, archivedOpen } = ctx;
-  const head = groupHeader(t, {
-    id: "chats-archived",
-    title: `Archived · ${chats.length}`,
-    open: archivedOpen,
-    tip: `Archived chats are removed after ${ctx.keepLabel}, as set in Firehouse settings`,
-    onToggle: ctx.toggleArchived,
-    action: archivedOpen ? removeAllButton(t, chats) : null,
-  });
-
-  return archivedOpen ? [head, ...chats.map((chat) => row(ctx, chat))] : [head];
 }

@@ -2,7 +2,6 @@ import { exec, run, shared, setShared, readTextFile, writeTextFile, appHome } fr
 
 export const CHATS_DIR = () => `${appHome()}/data/chats`;
 export const CHATS_CWD = () => `${CHATS_DIR()}/workspace`;
-const CHATS_FILE = () => `${CHATS_DIR()}/chats.json`;
 
 const SPACES = "chats.space";
 const PENDING = "chats.pending";
@@ -16,17 +15,17 @@ export async function ensureChatsFolder() {
 }
 
 export async function readChats() {
-  const raw = await readTextFile(CHATS_FILE()).catch(() => null);
+  const raw = await readTextFile(chatsFile()).catch(() => null);
 
   return JSON.parse(raw ?? "{}");
 }
 
 export async function updateChats(change) {
-  const raw = await readTextFile(CHATS_FILE()).catch(() => null);
+  const raw = await readTextFile(chatsFile()).catch(() => null);
   const chats = JSON.parse(raw ?? "{}");
   const next = change(chats) ?? chats;
   // Passing the text it read makes the write fail if another copy changed the file in between.
-  await writeTextFile(CHATS_FILE(), JSON.stringify(next, null, 2), raw);
+  await writeTextFile(chatsFile(), JSON.stringify(next, null, 2), raw);
 
   return next;
 }
@@ -112,6 +111,7 @@ export function request(job) {
 export function takeRequests() {
   const jobs = shared(REQUESTS) ?? [];
   if (jobs.length) setShared(REQUESTS, []);
+
   return jobs;
 }
 
@@ -125,4 +125,8 @@ export async function firstStartSinceBoot() {
   setShared(BOOT, boot);
 
   return seen != null;
+}
+
+function chatsFile() {
+  return `${CHATS_DIR()}/chats.json`;
 }

@@ -4,25 +4,11 @@ import { request } from "../store.js";
 import { iconButton } from "./icon_button.js";
 import { agentStatus } from "./agent_status.js";
 
-function ago(at, now = Date.now()) {
-  const minutes = Math.max(0, Math.round((now - at) / 60000));
-  if (minutes < 60) return `${minutes}m`;
-  const hours = Math.round(minutes / 60);
-
-  return hours < 48 ? `${hours}h` : `${Math.round(hours / 24)}d`;
-}
-
-function lastActivity(chat) {
-  if (chat.archivedAt) return `archived ${ago(chat.archivedAt)} ago`;
-  if (chat.at) return `${ago(chat.at)} ago`;
-
-  return "not started";
-}
-
 export function row(ctx, chat) {
   const { t } = ctx;
   const key = `chat-${chat.id}`;
   const hidden = ctx.hovered !== key;
+
   return h_flex()
     .id(key)
     .px(8)
@@ -63,4 +49,19 @@ export function row(ctx, chat) {
         onClick: () => request({ do: "askRemove", ids: [chat.id] }),
       }),
     );
+}
+
+function ago(at, now = Date.now()) {
+  const minutes = Math.max(0, Math.round((now - at) / 60000));
+  if (minutes < 60) return `${minutes}m`;
+  const hours = Math.round(minutes / 60);
+
+  return hours < 48 ? `${hours}h` : `${Math.round(hours / 24)}d`;
+}
+
+function lastActivity(chat) {
+  if (chat.archivedAt) return `archived ${ago(chat.archivedAt)} ago`;
+  if (chat.at) return `${ago(chat.at)} ago`;
+
+  return "not started";
 }

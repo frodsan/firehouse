@@ -31,44 +31,43 @@ const DAY = 24 * 60 * MINUTE;
 const TITLE_PROMPT =
   "You name chat conversations. Reply with only a title of 3 to 6 words, in sentence case, that says what this first message asks about. No quotes, no trailing period, nothing else.";
 
-const keepDays = () => shared("firehouse.settings")?.archivedDays ?? 7;
-const spaceById = (id) => spaces().find((s) => s.id === id) ?? null;
-const panesOf = (space, ps) => {
-  const tabs = new Set((space.tabs ?? []).map((t) => t.id));
-
-  return ps.filter((p) => tabs.has(p.tab));
+const REQUESTS = {
+  open: (job) => openChat(job.id),
+  archive: (job) => archiveChat(job.id),
+  askRemove: (job) => askRemove(job.ids, { archived: job.archived }),
 };
-// A pane with a status runs an agent that has not reported itself by name yet.
-const agentRunning = (p) => isAgentPane(p) || p.status != null;
 
-const cut = (text, max = 60) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
+const COMMANDS = {
+  new: newChat,
+  requests: runRequests,
+  remove: removeQueued,
+};
 
-// Agents add tagged blocks to a message, such as <command-name>…</command-name>, which are not what the person typed.
-const plainText = (text) =>
-  text
-    .replace(/<[^>]+>[\s\S]*?<\/[^>]+>/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
+export function startWatch(cx) {
+  const ranAgent = new Set();
+  const jobs = [
+    [500, adoptSpaces],
+    [SECOND, () => closeExited(ranAgent)],
+    [10 * SECOND, nameFromPaneTitles],
+    [10 * SECOND, syncConversations],
+    [10 * SECOND, titleChats],
+    [10 * MINUTE, purgeArchived],
+  ];
+  for (const [ms, job] of jobs) every(cx, ms, job);
+  cx.spawn(async () => {
+    await ensureChatsFolder();
+    await purgeArchived().catch(() => null);
+  });
+  cx.timer.after(8 * SECOND, () => resumeAfterBoot().catch(() => null));
 
-const titleFromAnswer = (answer) =>
-  answer
-    .split("\n")
-    .map((l) => l.trim())
-    .find(Boolean)
-    ?.replace(/^["'“]+|["'”.]+$/g, "")
-    .slice(0, 60);
-
-// The confirm dialog has a fixed height: 180 px holds 3 lines of about 52 characters.
-const confirmHeight = (detail) => 114 + 22 * Math.max(3, Math.ceil(detail.length / 52));
-
-function closeSpaceOf(chatId) {
-  const space = spaceById(spaceOf(chatId));
-  if (space) run("space.close", { id: space.id, confirmed: true });
-}
-
-async function deleteChat(id) {
-  await agentOfChat((await readChats())[id]).remove(id);
-  await forgetChat(id);
+  cx.spawn(async () => {
+    for (;;) {
+      const command = await nextCommand();
+      await Promise.resolve()
+        .then(() => COMMANDS[command]?.())
+        .catch(() => null);
+    }
+  });
 }
 
 export async function newChat() {
@@ -137,14 +136,18 @@ async function removeQueued() {
   if (ids.length) announceChange();
 }
 
-const REQUESTS = {
-  open: (job) => openChat(job.id),
-  archive: (job) => archiveChat(job.id),
-  askRemove: (job) => askRemove(job.ids, { archived: job.archived }),
-};
-
 async function runRequests() {
   for (const job of takeRequests()) await REQUESTS[job.do]?.(job);
+}
+
+async function deleteChat(id) {
+  await agentOfChat((await readChats())[id]).remove(id);
+  await forgetChat(id);
+}
+
+function closeSpaceOf(chatId) {
+  const space = spaceById(spaceOf(chatId));
+  if (space) run("space.close", { id: space.id, confirmed: true });
 }
 
 function adoptSpaces() {
@@ -199,31 +202,6 @@ function nameFromPaneTitles() {
   if (Object.keys(names).length) saveNames(names).then(announceChange);
 }
 
-// An agent can give a running chat's conversation a new ID. A chat whose space is open but whose conversation is gone
-// takes the newest one started after it that no chat has. Newer chats choose first, so close ones each get their own.
-function movedChats(chats, conversationsByAgent) {
-  const open = new Set(spaces().map((s) => s.id));
-  const claimed = new Set(Object.keys(chats));
-  const moves = [];
-  for (const [agentId, conversations] of Object.entries(conversationsByAgent)) {
-    if (!AGENTS[agentId].idsMove) continue;
-    const known = new Set(conversations.map((c) => c.id));
-    const lost = Object.entries(chats)
-      .filter(([id, c]) => agentOfChat(c).id === agentId && !known.has(id) && c.createdAt && open.has(spaceOf(id)))
-      .sort(([, a], [, b]) => b.createdAt - a.createdAt);
-    for (const [id, chat] of lost) {
-      const next = conversations
-        .filter((c) => !claimed.has(c.id) && c.at >= chat.createdAt)
-        .sort((a, b) => b.at - a.at)[0];
-      if (!next) continue;
-      claimed.add(next.id);
-      moves.push([id, next.id]);
-    }
-  }
-
-  return moves;
-}
-
 async function syncConversations() {
   let chats = await readChats();
   const conversationsByAgent = {};
@@ -251,6 +229,31 @@ async function syncConversations() {
       run("space.rename", { id: spaceId, name });
   }
   if (moves.length || Object.keys(names).length) announceChange();
+}
+
+// An agent can give a running chat's conversation a new ID. A chat whose space is open but whose conversation is gone
+// takes the newest one started after it that no chat has. Newer chats choose first, so close ones each get their own.
+function movedChats(chats, conversationsByAgent) {
+  const open = new Set(spaces().map((s) => s.id));
+  const claimed = new Set(Object.keys(chats));
+  const moves = [];
+  for (const [agentId, conversations] of Object.entries(conversationsByAgent)) {
+    if (!AGENTS[agentId].idsMove) continue;
+    const known = new Set(conversations.map((c) => c.id));
+    const lost = Object.entries(chats)
+      .filter(([id, c]) => agentOfChat(c).id === agentId && !known.has(id) && c.createdAt && open.has(spaceOf(id)))
+      .sort(([, a], [, b]) => b.createdAt - a.createdAt);
+    for (const [id, chat] of lost) {
+      const next = conversations
+        .filter((c) => !claimed.has(c.id) && c.at >= chat.createdAt)
+        .sort((a, b) => b.at - a.at)[0];
+      if (!next) continue;
+      claimed.add(next.id);
+      moves.push([id, next.id]);
+    }
+  }
+
+  return moves;
 }
 
 async function titleChats() {
@@ -295,12 +298,6 @@ async function resumeAfterBoot() {
   }
 }
 
-const COMMANDS = {
-  new: newChat,
-  requests: runRequests,
-  remove: removeQueued,
-};
-
 // A job that is still running skips its next turn, so a slow one never runs twice at once.
 function every(cx, ms, job) {
   let busy = false;
@@ -316,29 +313,47 @@ function every(cx, ms, job) {
   });
 }
 
-export function startWatch(cx) {
-  const ranAgent = new Set();
-  const jobs = [
-    [500, adoptSpaces],
-    [SECOND, () => closeExited(ranAgent)],
-    [10 * SECOND, nameFromPaneTitles],
-    [10 * SECOND, syncConversations],
-    [10 * SECOND, titleChats],
-    [10 * MINUTE, purgeArchived],
-  ];
-  for (const [ms, job] of jobs) every(cx, ms, job);
-  cx.spawn(async () => {
-    await ensureChatsFolder();
-    await purgeArchived().catch(() => null);
-  });
-  cx.timer.after(8 * SECOND, () => resumeAfterBoot().catch(() => null));
+function keepDays() {
+  return shared("firehouse.settings")?.archivedDays ?? 7;
+}
 
-  cx.spawn(async () => {
-    for (;;) {
-      const command = await nextCommand();
-      await Promise.resolve()
-        .then(() => COMMANDS[command]?.())
-        .catch(() => null);
-    }
-  });
+function spaceById(id) {
+  return spaces().find((s) => s.id === id) ?? null;
+}
+
+function panesOf(space, ps) {
+  const tabs = new Set((space.tabs ?? []).map((t) => t.id));
+
+  return ps.filter((p) => tabs.has(p.tab));
+}
+
+// A pane with a status runs an agent that has not reported itself by name yet.
+function agentRunning(pane) {
+  return isAgentPane(pane) || pane.status != null;
+}
+
+function cut(text, max = 60) {
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+}
+
+// Agents add tagged blocks to a message, such as <command-name>…</command-name>, which are not what the person typed.
+function plainText(text) {
+  return text
+    .replace(/<[^>]+>[\s\S]*?<\/[^>]+>/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function titleFromAnswer(answer) {
+  return answer
+    .split("\n")
+    .map((l) => l.trim())
+    .find(Boolean)
+    ?.replace(/^["'“]+|["'”.]+$/g, "")
+    .slice(0, 60);
+}
+
+// The confirm dialog has a fixed height: 180 px holds 3 lines of about 52 characters.
+function confirmHeight(detail) {
+  return 114 + 22 * Math.max(3, Math.ceil(detail.length / 52));
 }

@@ -5,30 +5,11 @@ import { iconButton } from "./icon_button.js";
 import { row } from "./row.js";
 import { archived } from "./archived.js";
 
-function header(t) {
-  return h_flex()
-    .flex_none()
-    .px(14)
-    .pt(4)
-    .pb(8)
-    .gap(8)
-    .items_center()
-    .child(div().flex_1().text_size(12.5).font_medium().child("Chats"))
-    .child(
-      iconButton(t, {
-        id: "chat-new",
-        icon: "mods/chats/assets/plus.svg",
-        tip: "New chat",
-        large: true,
-        onClick: () => run("chats.new"),
-      }),
-    );
-}
-
 export function list(ctx) {
   const { t } = ctx;
   const active = ctx.chats.filter((c) => !c.archivedAt);
   const old = ctx.chats.filter((c) => c.archivedAt).sort((a, b) => b.archivedAt - a.archivedAt);
+
   return v_flex()
     .size_full()
     .min_h(0)
@@ -55,5 +36,25 @@ export function list(ctx) {
             .children(active.map((chat) => row(ctx, chat)))
             .children(archived(ctx, old)),
         ),
+    );
+}
+
+function header(t) {
+  return h_flex()
+    .flex_none()
+    .px(14)
+    .pt(4)
+    .pb(8)
+    .gap(8)
+    .items_center()
+    .child(div().flex_1().text_size(12.5).font_medium().child("Chats"))
+    .child(
+      iconButton(t, {
+        id: "chat-new",
+        icon: "mods/chats/assets/plus.svg",
+        tip: "New chat",
+        large: true,
+        onClick: () => run("chats.new"),
+      }),
     );
 }

@@ -8,25 +8,6 @@ import { list } from "./ui/list.js";
 
 const ARCHIVED_OPEN = "chats.archived.open";
 
-function durationLabel(days) {
-  let left = Math.round(days * 1440);
-  const parts = [];
-  for (const [unit, size] of [
-    ["day", 1440],
-    ["hour", 60],
-    ["minute", 1],
-  ]) {
-    const n = Math.floor(left / size);
-    if (n) parts.push(`${n} ${unit}${n === 1 ? "" : "s"}`);
-    left -= n * size;
-  }
-
-  return parts.join(" ") || "1 minute";
-}
-
-const keepLabel = () => durationLabel(shared("firehouse.settings")?.archivedDays ?? 7);
-const archivedOpen = () => localStorage.getItem(ARCHIVED_OPEN) === "1";
-
 export default class Chats extends View {
   init(_props, cx) {
     if (props()?.watch) return startWatch(cx);
@@ -99,4 +80,28 @@ export default class Chats extends View {
     if (props()?.watch) return div();
     return list(this.context());
   }
+}
+
+function durationLabel(days) {
+  let left = Math.round(days * 1440);
+  const parts = [];
+  for (const [unit, size] of [
+    ["day", 1440],
+    ["hour", 60],
+    ["minute", 1],
+  ]) {
+    const n = Math.floor(left / size);
+    if (n) parts.push(`${n} ${unit}${n === 1 ? "" : "s"}`);
+    left -= n * size;
+  }
+
+  return parts.join(" ") || "1 minute";
+}
+
+function keepLabel() {
+  return durationLabel(shared("firehouse.settings")?.archivedDays ?? 7);
+}
+
+function archivedOpen() {
+  return localStorage.getItem(ARCHIVED_OPEN) === "1";
 }
