@@ -1,14 +1,11 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { run } from "herdr";
-import { keepDays } from "../store.js";
 import { iconButton } from "./icon_button.js";
 import { row } from "./row.js";
 import { archivedGroup } from "./archived.js";
 
-export function list(context) {
-  // The keep time shows in the archive button's and the Archived group's tooltips.
-  const ctx = { ...context, keepLabel: durationLabel(keepDays()) };
+export function list(ctx) {
   const { t } = ctx;
   const active = ctx.chats.filter((c) => !c.archivedAt);
   const archived = ctx.chats.filter((c) => c.archivedAt);
@@ -60,20 +57,4 @@ function header(t) {
         onClick: () => run("chats.new"),
       }),
     );
-}
-
-function durationLabel(days) {
-  let left = Math.round(days * 1440);
-  const parts = [];
-  for (const [unit, size] of [
-    ["day", 1440],
-    ["hour", 60],
-    ["minute", 1],
-  ]) {
-    const n = Math.floor(left / size);
-    if (n) parts.push(`${n} ${unit}${n === 1 ? "" : "s"}`);
-    left -= n * size;
-  }
-
-  return parts.join(" ") || "1 minute";
 }

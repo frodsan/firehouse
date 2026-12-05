@@ -1,5 +1,5 @@
 import { div } from "gpui-kit";
-import { request, archivedOpen, setArchivedOpen } from "../store.js";
+import { request, archivedOpen, setArchivedOpen, keepDays } from "../store.js";
 import { groupHeader } from "./group_header.js";
 import { row } from "./row.js";
 
@@ -12,7 +12,7 @@ export function archivedGroup(ctx, chats) {
     id: "chats-archived",
     title: `Archived · ${chats.length}`,
     open,
-    tip: `Archived chats are removed after ${ctx.keepLabel}, as set in Firehouse settings`,
+    tip: `Archived chats are removed after ${durationLabel(keepDays())}, as set in Firehouse settings`,
     onToggle: () => setArchivedOpen(!open),
     action: open ? removeAllButton(t, chats) : null,
   });
@@ -36,4 +36,20 @@ function removeAllButton(t, chats) {
       request({ do: "askRemove", ids: chats.map((chat) => chat.id), archived: true });
     })
     .child("Remove all");
+}
+
+function durationLabel(days) {
+  let left = Math.round(days * 1440);
+  const parts = [];
+  for (const [unit, size] of [
+    ["day", 1440],
+    ["hour", 60],
+    ["minute", 1],
+  ]) {
+    const n = Math.floor(left / size);
+    if (n) parts.push(`${n} ${unit}${n === 1 ? "" : "s"}`);
+    left -= n * size;
+  }
+
+  return parts.join(" ") || "1 minute";
 }

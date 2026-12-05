@@ -34,7 +34,7 @@ export function row(ctx, chat) {
         iconButton(t, {
           id: `${key}-archive`,
           icon: "mods/chats/assets/archive.svg",
-          tip: `Archive this chat. It is removed after ${ctx.keepLabel}.`,
+          tip: "Archive this chat",
           hidden,
           onClick: () => request({ do: "archive", id: chat.id }),
         }),
