@@ -1,0 +1,9 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "overrides": [
+    {
+      "files": ["mods/chats/**"],
+      "rules": { "no-nested-ternary": "error" }
+    }
+  ]
+}

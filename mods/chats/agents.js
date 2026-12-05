@@ -11,17 +11,20 @@ export async function shellRun(script, args) {
     "-c",
     "dscl . -read \"/Users/$USER\" UserShell 2>/dev/null | awk '{print $2}'",
   ]).catch(() => null);
+
   return exec(shell?.stdout.trim() || "/bin/zsh", ["-ilc", script, "sh", ...args]);
 }
 
 const newUuid = () =>
   "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
     const r = Math.floor(Math.random() * 16);
+
     return (c === "x" ? r : (r & 3) | 8).toString(16);
   });
 
 const paneName = (title, prefix, ownName) => {
   const name = (title ?? "").replace(prefix, "").trim();
+
   return name && !ownName.test(name) ? name : null;
 };
 
@@ -32,6 +35,7 @@ async function claudeFolder() {
     const r = await exec("sh", ["-c", 'cd "$1" 2>/dev/null && pwd -P', "sh", CHATS_CWD()]).catch(() => null);
     realChatsFolder = r?.stdout.trim() || null;
   }
+
   return `${home()}/.claude/projects/${(realChatsFolder ?? CHATS_CWD()).replace(/[^A-Za-z0-9]/g, "-")}`;
 }
 const claudeFile = async (id) => `${await claudeFolder()}/${id}.jsonl`;
@@ -45,6 +49,7 @@ const firstLine = (path, text) =>
 const userMessageText = (line) => {
   try {
     const c = JSON.parse(line ?? "").message?.content;
+
     return typeof c === "string" ? c : (c ?? []).map((x) => x.text ?? "").join(" ");
   } catch {
     return "";
@@ -69,6 +74,7 @@ const claude = {
   quickFlags(settings) {
     const model = settings.quickModel ?? "haiku";
     const effort = settings.quickEffort ?? "low";
+
     return ["--model", model, ...(effort ? ["--effort", effort] : [])];
   },
   quick: (prompt, flags) => ({
@@ -89,6 +95,7 @@ const claude = {
       .filter(Boolean)
       .map((line) => {
         const [at, file] = line.split(" ");
+
         return { id: file.replace(/\.jsonl$/, ""), at: Number(at) * 1000 };
       });
   },
@@ -105,6 +112,7 @@ const claude = {
       const title = JSON.parse(r?.stdout ?? "").aiTitle;
       if (title) return title;
     } catch {}
+
     return this.firstMessage(id);
   },
 

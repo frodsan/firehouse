@@ -20,6 +20,7 @@ function durationLabel(days) {
     if (n) parts.push(`${n} ${unit}${n === 1 ? "" : "s"}`);
     left -= n * size;
   }
+
   return parts.join(" ") || "1 minute";
 }
 
@@ -42,11 +43,13 @@ export default class Chats extends View {
 
   hovering(key) {
     return (hovered, cx) => {
-      const next = hovered ? key : this.hover === key ? null : this.hover;
-      if (next !== this.hover) {
-        this.hover = next;
-        cx.notify();
-      }
+      let next = this.hover;
+      if (hovered) next = key;
+      else if (this.hover === key) next = null;
+      if (next === this.hover) return;
+
+      this.hover = next;
+      cx.notify();
     };
   }
 
@@ -81,6 +84,7 @@ export default class Chats extends View {
       loaded: Boolean(this.chats),
       chats: (this.chats ?? []).map((chat) => {
         const space = byId.get(links[chat.id]) ?? null;
+
         return { ...chat, space, active: Boolean(space?.active) };
       }),
       hovered: this.hover,

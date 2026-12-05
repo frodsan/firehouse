@@ -17,6 +17,7 @@ export async function ensureChatsFolder() {
 
 export async function readChats() {
   const raw = await readTextFile(CHATS_FILE()).catch(() => null);
+
   return JSON.parse(raw ?? "{}");
 }
 
@@ -26,6 +27,7 @@ export async function updateChats(change) {
   const next = change(chats) ?? chats;
   // Passing the text it read makes the write fail if another copy changed the file in between.
   await writeTextFile(CHATS_FILE(), JSON.stringify(next, null, 2), raw);
+
   return next;
 }
 
@@ -65,6 +67,7 @@ export async function moveChats(moves) {
     delete links[from];
   }
   setShared(SPACES, links);
+
   return chats;
 }
 
@@ -94,6 +97,7 @@ export function takeRemovals() {
   const ids = shared(REMOVING);
   if (!ids) return [];
   setShared(REMOVING, null);
+
   return Array.isArray(ids) ? ids : [ids];
 }
 
@@ -119,5 +123,6 @@ export async function firstStartSinceBoot() {
   const seen = shared(BOOT);
   if (seen === boot) return false;
   setShared(BOOT, boot);
+
   return seen != null;
 }

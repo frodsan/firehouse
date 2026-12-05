@@ -35,6 +35,7 @@ const keepDays = () => shared("firehouse.settings")?.archivedDays ?? 7;
 const spaceById = (id) => spaces().find((s) => s.id === id) ?? null;
 const panesOf = (space, ps) => {
   const tabs = new Set((space.tabs ?? []).map((t) => t.id));
+
   return ps.filter((p) => tabs.has(p.tab));
 };
 // A pane with a status runs an agent that has not reported itself by name yet.
@@ -156,6 +157,7 @@ function adoptSpaces() {
     if (!space) return true;
     linkSpace(w.chat, space.id);
     linked.add(space.id);
+
     return false;
   });
   if (left.length !== waiting.length) setAwaitedSpaces(left);
@@ -218,6 +220,7 @@ function movedChats(chats, conversationsByAgent) {
       moves.push([id, next.id]);
     }
   }
+
   return moves;
 }
 

@@ -32,5 +32,6 @@ export function archived(ctx, chats) {
     onToggle: ctx.toggleArchived,
     action: archivedOpen ? removeAllButton(t, chats) : null,
   });
+
   return archivedOpen ? [head, ...chats.map((chat) => row(ctx, chat))] : [head];
 }
