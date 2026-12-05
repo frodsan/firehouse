@@ -1,39 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import {
-  DAY,
-  chatTitle,
-  newUuid,
-  durationLabel,
-  ago,
-  cut,
-  userMessageText,
-  plainText,
-  titleFromAnswer,
-  confirmHeight,
-} from "../../mods/chats/utils.js";
+import { DAY, durationLabel, ago, cut, plainText, titleFromAnswer, confirmHeight } from "../../mods/chats/utils.js";
 
 test("DAY is one day in milliseconds", () => {
   assert.equal(DAY, 24 * 60 * 60 * 1000);
-});
-
-test("chatTitle drops the agent's own part of a pane title", () => {
-  assert.equal(chatTitle("OC | Portugal capital question"), "Portugal capital question");
-  assert.equal(chatTitle("✳ Fix the login"), "Fix the login");
-});
-
-test("chatTitle is null when only the agent's name is left", () => {
-  assert.equal(chatTitle("✳ Claude Code"), null);
-  assert.equal(chatTitle("Claude"), null);
-  assert.equal(chatTitle("OpenCode"), null);
-  assert.equal(chatTitle(""), null);
-  assert.equal(chatTitle(null), null);
-});
-
-test("newUuid makes version 4 UUIDs", () => {
-  const id = newUuid();
-  assert.match(id, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
-  assert.notEqual(newUuid(), id);
 });
 
 test("durationLabel writes days, hours and minutes", () => {
@@ -61,21 +31,6 @@ test("cut keeps short text and shortens long text to max characters", () => {
   assert.equal(long.length, 60);
   assert.ok(long.endsWith("…"));
   assert.equal(cut("abcdef", 5), "abcd…");
-});
-
-test("userMessageText reads string and list contents", () => {
-  assert.equal(userMessageText(JSON.stringify({ message: { content: "hello" } })), "hello");
-  assert.equal(
-    userMessageText(JSON.stringify({ message: { content: [{ text: "a" }, { type: "image" }, { text: "b" }] } })),
-    "a  b",
-  );
-});
-
-test("userMessageText is empty for lines that do not parse", () => {
-  assert.equal(userMessageText("not json"), "");
-  assert.equal(userMessageText(""), "");
-  assert.equal(userMessageText(null), "");
-  assert.equal(userMessageText(JSON.stringify({ type: "user" })), "");
 });
 
 test("plainText drops tagged blocks and joins spaces", () => {

@@ -2,18 +2,8 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { spaces, panes, run, exec, theme, shared, setShared, nextCommand, props, openOverlay, hc } from "herdr";
 
-import { AGENTS, defaultAgent, isAgentPane, quickAsk } from "./agents.js";
-import {
-  DAY,
-  chatTitle,
-  newUuid,
-  durationLabel,
-  ago,
-  cut,
-  plainText,
-  titleFromAnswer,
-  confirmHeight,
-} from "./utils.js";
+import { AGENTS, agentOfChat, agentOfPane, defaultAgent, isAgentPane, quickAsk } from "./agents.js";
+import { DAY, durationLabel, ago, cut, plainText, titleFromAnswer, confirmHeight } from "./utils.js";
 import {
   CHATS_CWD,
   ensureChatsFolder,
@@ -36,27 +26,17 @@ import {
   announceChange,
   lastChange,
 } from "./store.js";
-import { conversationsOf, conversationsFor } from "./conversations.js";
-import { shellRun } from "./shell.js";
-
-// A chat runs the agent it started with, saved as agent in chats.json. A chat without one is a Claude Code one.
-const newChatAgent = () => AGENTS[defaultAgent((shared("firehouse.settings") ?? {}).codingAgent)];
-
-function claudePane(s, ps) {
+function agentPane(s, ps) {
   const tabs = new Set((s.tabs ?? []).map((t) => t.id));
   return ps.find((p) => tabs.has(p.tab) && p.terminal && isAgentPane(p));
 }
 
-const quickFlags = () => {
-  const c = { quickModel: "haiku", quickEffort: "low", ...shared("firehouse.settings") };
-  return ["--model", c.quickModel, ...(c.quickEffort ? ["--effort", c.quickEffort] : [])];
-};
 const keepDays = () => (shared("firehouse.settings") ?? {}).archivedDays ?? 7;
 const keepLabel = () => durationLabel(keepDays());
-const claudeRunning = (p) => isAgentPane(p) || p.status != null;
+const agentRunning = (p) => isAgentPane(p) || p.status != null;
 
 async function trashChat(id) {
-  await conversationsOf((await readChats())[id]).remove(id);
+  await agentOfChat((await readChats())[id]).remove(id);
   await forgetChat(id);
 }
 
@@ -88,7 +68,7 @@ export default class Chats extends View {
   }
 
   initWatch(cx) {
-    this.ranClaude = new Set();
+    this.ranAgent = new Set();
     cx.timer.every(500, () => this.adoptCreated());
     cx.timer.every(1000, () => this.closeExited());
     cx.timer.every(10000, (cx) => {
@@ -123,10 +103,9 @@ export default class Chats extends View {
       if (!space) continue;
       const tabs = new Set(space.tabs.map((tab) => tab.id));
       const own = ps.filter((p) => tabs.has(p.tab));
-      if (own.some(claudeRunning) || own.length !== 1 || !own[0].terminal) continue;
-      const conversations = conversationsOf((await readChats())[chat]);
-      if (await conversations.exists(chat))
-        hc(["send", own[0].terminal, (await conversations.openArgv(chat)).join(" ")]);
+      if (own.some(agentRunning) || own.length !== 1 || !own[0].terminal) continue;
+      const agent = agentOfChat((await readChats())[chat]);
+      if (await agent.exists(chat)) hc(["send", own[0].terminal, (await agent.openArgv(chat)).join(" ")]);
     }
   }
 
@@ -136,16 +115,11 @@ export default class Chats extends View {
     try {
       const meta = await readChats();
       for (const [id, m] of Object.entries(meta)) {
-        const conversations = conversationsOf(m);
-        if (m.titled || m.archivedAt || conversations.titlesItself) continue;
-        const text = plainText(await conversations.firstMessage(id));
+        const agent = agentOfChat(m);
+        if (m.titled || m.archivedAt || agent.titlesItself) continue;
+        const text = plainText(await agent.firstMessage(id));
         if (!text) continue;
-        const answer = await quickAsk(
-          AGENTS.claude,
-          `${TITLE_PROMPT}\n\n<message>\n${text.slice(0, 2000)}\n</message>`,
-          quickFlags(),
-          shellRun,
-        );
+        const answer = await quickAsk(agent, `${TITLE_PROMPT}\n\n<message>\n${text.slice(0, 2000)}\n</message>`);
         const title = titleFromAnswer(answer);
         if (!title) continue;
         await saveTitle(id, title);
@@ -164,17 +138,17 @@ export default class Chats extends View {
     for (const [chat, spaceId] of links) {
       const space = spaces().find((s) => s.id === spaceId);
       if (!space) {
-        this.ranClaude.delete(spaceId);
+        this.ranAgent.delete(spaceId);
         continue;
       }
       const tabs = new Set(space.tabs.map((tab) => tab.id));
       const own = ps.filter((p) => tabs.has(p.tab));
-      if (own.some(claudeRunning)) {
-        this.ranClaude.add(space.id);
+      if (own.some(agentRunning)) {
+        this.ranAgent.add(space.id);
         continue;
       }
-      if (!this.ranClaude.has(space.id) || own.length !== 1 || !own[0].terminal) continue;
-      this.ranClaude.delete(space.id);
+      if (!this.ranAgent.has(space.id) || own.length !== 1 || !own[0].terminal) continue;
+      this.ranAgent.delete(space.id);
       run("space.close", { id: space.id, confirmed: true });
       setArchived(chat, true).catch(() => null);
     }
@@ -222,7 +196,8 @@ export default class Chats extends View {
     const links = Object.entries(spaceLinks());
     const names = {};
     for (const sp of spaces().filter((s) => isChatSpace(s) && s.name === "New chat")) {
-      const name = chatTitle(claudePane(sp, ps)?.title);
+      const pane = agentPane(sp, ps);
+      const name = pane ? agentOfPane(pane)?.nameFromPaneTitle(pane.title) : null;
       if (!name) continue;
       run("space.rename", { id: sp.id, name });
       const chat = links.find(([, spaceId]) => spaceId === sp.id)?.[0];
@@ -238,36 +213,40 @@ export default class Chats extends View {
       await ensureChatsFolder();
       let meta = await readChats();
       const found = {};
-      for (const agentId of new Set(["claude", ...Object.values(meta).map((m) => m.agent ?? "claude")])) {
-        found[agentId] = await conversationsFor(agentId).list();
+      for (const agentId of new Set([defaultAgent().id, ...Object.values(meta).map((m) => agentOfChat(m).id)])) {
+        found[agentId] = await AGENTS[agentId].list();
       }
 
-      // A chat whose space is open but whose file is gone takes the newest file made after it that no chat has.
-      const files = found.claude;
+      // A chat whose space is open but whose conversation is gone takes the newest one started after it that no
+      // chat has.
       const live = new Set(spaces().map((sp) => sp.id));
-      const stored = new Set(files.map((x) => x.id));
       const claimed = new Set(Object.keys(meta));
       const moves = [];
-      const orphans = Object.entries(meta)
-        .filter(([id, m]) => conversationsOf(m).idsMove && !stored.has(id) && m.createdAt && live.has(spaceOf(id)))
-        .sort((a, b) => b[1].createdAt - a[1].createdAt);
-      for (const [id, m] of orphans) {
-        const file = files.filter((f) => !claimed.has(f.id) && f.at >= m.createdAt).sort((a, b) => b.at - a.at)[0];
-        if (!file) continue;
-        claimed.add(file.id);
-        moves.push([id, file.id]);
+      for (const [agentId, conversations] of Object.entries(found)) {
+        if (!AGENTS[agentId].idsMove) continue;
+        const known = new Set(conversations.map((c) => c.id));
+        const lost = Object.entries(meta)
+          .filter(([id, m]) => agentOfChat(m).id === agentId && !known.has(id) && m.createdAt && live.has(spaceOf(id)))
+          .sort((a, b) => b[1].createdAt - a[1].createdAt);
+        for (const [id, m] of lost) {
+          const next = conversations
+            .filter((c) => !claimed.has(c.id) && c.at >= m.createdAt)
+            .sort((a, b) => b.at - a.at)[0];
+          if (!next) continue;
+          claimed.add(next.id);
+          moves.push([id, next.id]);
+        }
       }
       if (moves.length) meta = await moveChats(moves);
 
-      // Claude Code's conversations show even without an entry. Other agents' only for chats Firehouse made.
       const shown = Object.entries(found).flatMap(([agentId, list]) =>
-        list.filter((c) => agentId === "claude" || meta[c.id]).map((c) => ({ ...c, agentId })),
+        list.filter((c) => AGENTS[agentId].showsUntracked || meta[c.id]).map((c) => ({ ...c, agentId })),
       );
 
       const names = {};
       for (const c of shown) {
         if (meta[c.id]?.name && meta[c.id].name !== "New chat") continue;
-        const text = plainText(c.title ?? (await conversationsFor(c.agentId).title(c.id)));
+        const text = plainText(c.title ?? (await AGENTS[c.agentId].title(c.id)));
         if (text) names[c.id] = cut(text);
       }
       if (Object.keys(names).length) meta = await saveNames(names);
@@ -283,6 +262,7 @@ export default class Chats extends View {
           id,
           at: lastUsed[id] ?? meta[id]?.updatedAt ?? meta[id]?.createdAt ?? 0,
           name: meta[id]?.name ?? "New chat",
+          agent: meta[id]?.agent,
           archivedAt: meta[id]?.archivedAt ?? null,
         }))
         .sort((a, b) => b.at - a.at);
@@ -302,13 +282,13 @@ export default class Chats extends View {
     if (existing) return run("space.select", { id: existing.id });
     await ensureChatsFolder();
     queueOpen(chat.name, chat.id);
-    const conversations = conversationsOf((await readChats())[chat.id]);
-    run("space.new", { name: chat.name, folder: CHATS_CWD(), argv: await conversations.openArgv(chat.id) });
+    const agent = agentOfChat((await readChats())[chat.id]);
+    run("space.new", { name: chat.name, folder: CHATS_CWD(), argv: await agent.openArgv(chat.id) });
   }
 
   confirmRemove(chat) {
     queueRemoval(chat.id);
-    const detail = `Herdr closes “${chat.name}” and deletes its conversation. A Claude Code conversation goes to the Trash.`;
+    const detail = `Herdr closes “${chat.name}” and deletes its conversation.${agentOfChat(chat).trashes ? " It goes to the Trash." : ""}`;
     openOverlay({
       mod: "confirm",
       kind: "dialog",
@@ -346,8 +326,8 @@ export default class Chats extends View {
   newChat(cx) {
     cx.spawn(async (cx) => {
       await ensureChatsFolder();
-      const agent = newChatAgent();
-      const id = agent.newSessionId() ?? newUuid();
+      const agent = defaultAgent();
+      const id = agent.newId();
       await addChat(id, agent.id);
       // chats.new runs in the background copy, so tell the list copy to reload now, not on its 10s timer.
       announceChange();
@@ -427,7 +407,7 @@ export default class Chats extends View {
               .text_color(t.dim)
               .map(this.reveal(key))
               .hover((st) => st.bg(t.raised).text_color(t.foreground))
-              .tooltip(`Archive this chat. It moves to the Trash after ${keepLabel()}.`)
+              .tooltip(`Archive this chat. It is removed after ${keepLabel()}.`)
               .on_click((_e, cx) => {
                 cx.stop_propagation();
                 this.archiveChat(chat, cx);
@@ -509,7 +489,7 @@ export default class Chats extends View {
       .text_color(t.dim)
       .cursor_pointer()
       .hover((st) => st.bg(t.hover))
-      .tooltip(`Archived chats move to the Trash after ${keepLabel()}, as set in Firehouse settings`)
+      .tooltip(`Archived chats are removed after ${keepLabel()}, as set in Firehouse settings`)
       .on_click((_e, cx) => {
         localStorage.setItem("chats.archived.open", open ? "0" : "1");
         cx.notify();
@@ -536,7 +516,10 @@ export default class Chats extends View {
               cx.stop_propagation();
               queueRemoval(archived.map((chat) => chat.id));
               const n = archived.length;
-              const detail = `Herdr deletes ${n === 1 ? "its conversation" : "their conversations"}. Claude Code conversations go to the Trash.`;
+              const trashing = [
+                ...new Set(archived.filter((c) => agentOfChat(c).trashes).map((c) => agentOfChat(c).name)),
+              ];
+              const detail = `Herdr deletes ${n === 1 ? "its conversation" : "their conversations"}.${trashing.length ? ` ${trashing.join(" and ")} conversations go to the Trash.` : ""}`;
               openOverlay({
                 mod: "confirm",
                 kind: "dialog",

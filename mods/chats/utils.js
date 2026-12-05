@@ -1,21 +1,5 @@
 export const DAY = 86400000;
 
-// Drops the agent's part of a pane title: Claude Code's leading mark, or opencode's "OC | ".
-export function chatTitle(title) {
-  const t = (title ?? "")
-    .replace(/^OC \| /, "")
-    .replace(/^[^\p{L}\p{N}]+/u, "")
-    .trim();
-  return t && !/^(claude( code)?|opencode)$/i.test(t) ? t : null;
-}
-
-export function newUuid() {
-  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
-    const r = Math.floor(Math.random() * 16);
-    return (c === "x" ? r : (r & 3) | 8).toString(16);
-  });
-}
-
 export function durationLabel(days) {
   let left = Math.round(days * 1440);
   const parts = [];
@@ -40,16 +24,6 @@ export function ago(at, now = Date.now()) {
 
 export function cut(text, max = 60) {
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;
-}
-
-// A line of a Claude Code conversation file. Its content is a string, or a list of parts.
-export function userMessageText(line) {
-  try {
-    const c = JSON.parse(line ?? "").message?.content;
-    return typeof c === "string" ? c : (c ?? []).map((x) => x.text ?? "").join(" ");
-  } catch {
-    return "";
-  }
 }
 
 // Agents add tagged blocks to a message, such as <command-name>…</command-name>, which are not what the person typed.
