@@ -6,8 +6,6 @@ import { readChats, spaceLinks, lastChange } from "./store.js";
 import { startWatch } from "./watch.js";
 import { list } from "./ui/list.js";
 
-const ARCHIVED_OPEN = "chats.archived.open";
-
 export default class Chats extends View {
   init(_props, cx) {
     if (props()?.watch) return startWatch(cx);
@@ -71,8 +69,6 @@ export default class Chats extends View {
       hovered: this.hover,
       onHover: (key) => this.hovering(key),
       keepLabel: keepLabel(),
-      archivedOpen: archivedOpen(),
-      toggleArchived: () => localStorage.setItem(ARCHIVED_OPEN, archivedOpen() ? "0" : "1"),
     };
   }
 
@@ -100,8 +96,4 @@ function durationLabel(days) {
 
 function keepLabel() {
   return durationLabel(shared("firehouse.settings")?.archivedDays ?? 7);
-}
-
-function archivedOpen() {
-  return localStorage.getItem(ARCHIVED_OPEN) === "1";
 }

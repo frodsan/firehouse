@@ -9,6 +9,8 @@ const REMOVING = "chats.removing";
 const CHANGED = "chats.changed";
 const REQUESTS = "chats.requests";
 const BOOT = "chats.bootResumed";
+// A view preference, not data both copies need, so it stays in Herdr's local storage, one per app.
+const ARCHIVED_OPEN = "chats.archived.open";
 
 export async function ensureChatsFolder() {
   await exec("mkdir", ["-p", CHATS_CWD()]);
@@ -99,6 +101,9 @@ export function takeRemovals() {
 
   return Array.isArray(ids) ? ids : [ids];
 }
+
+export const archivedOpen = () => localStorage.getItem(ARCHIVED_OPEN) === "1";
+export const setArchivedOpen = (open) => localStorage.setItem(ARCHIVED_OPEN, open ? "1" : "0");
 
 export const announceChange = () => setShared(CHANGED, Date.now());
 export const lastChange = () => shared(CHANGED);

@@ -1,22 +1,23 @@
 import { div } from "gpui-kit";
-import { request } from "../store.js";
+import { request, archivedOpen, setArchivedOpen } from "../store.js";
 import { groupHeader } from "./group_header.js";
 import { row } from "./row.js";
 
 export function archivedGroup(ctx, chats) {
   if (!chats.length) return [];
   const newestFirst = [...chats].sort((a, b) => b.archivedAt - a.archivedAt);
-  const { t, archivedOpen } = ctx;
+  const { t } = ctx;
+  const open = archivedOpen();
   const head = groupHeader(t, {
     id: "chats-archived",
     title: `Archived · ${chats.length}`,
-    open: archivedOpen,
+    open,
     tip: `Archived chats are removed after ${ctx.keepLabel}, as set in Firehouse settings`,
-    onToggle: ctx.toggleArchived,
-    action: archivedOpen ? removeAllButton(t, chats) : null,
+    onToggle: () => setArchivedOpen(!open),
+    action: open ? removeAllButton(t, chats) : null,
   });
 
-  return archivedOpen ? [head, ...newestFirst.map((chat) => row(ctx, chat))] : [head];
+  return open ? [head, ...newestFirst.map((chat) => row(ctx, chat))] : [head];
 }
 
 function removeAllButton(t, chats) {
