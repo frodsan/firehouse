@@ -3,8 +3,6 @@ import { agentOf, isAgentPane, forAgent } from "./agents.js";
 import { v_flex, h_flex, TextView, TextareaState, Textarea } from "gpui-base";
 import { spaces, panes, exec, hc, run, theme, shared, setShared, notify, home, window, settings } from "herdr";
 
-export const updateBranchCommand = (base) => `/firehouse-update-branch ${base}`;
-const ICON = (name) => `mods/sessions/assets/${name}.svg`;
 const REFRESH_MS = 60000;
 const MEMBER = ["OWNER", "MEMBER", "COLLABORATOR"];
 const COMMENT_PREVIEW = 400;
@@ -20,43 +18,6 @@ const EMOJI = {
   EYES: "👀",
 };
 
-// The parts of a comment: Markdown text and GitHub suggestion blocks. long: it has more than the folded card shows.
-function commentParts(body) {
-  const text = plainBody(body);
-  const parts = [];
-  let at = 0;
-  for (const m of text.matchAll(/```suggestion[^\n]*\n([\s\S]*?)```/g)) {
-    const before = text.slice(at, m.index).trim();
-    if (before) parts.push({ kind: "text", text: before });
-    parts.push({ kind: "suggestion", code: m[1] });
-    at = m.index + m[0].length;
-  }
-  const rest = text.slice(at).trim();
-  if (rest) parts.push({ kind: "text", text: rest });
-  const chars = parts.filter((p) => p.kind === "text").reduce((n, p) => n + p.text.length, 0);
-  const long =
-    chars > COMMENT_PREVIEW ||
-    parts.some((p) => p.kind === "suggestion" && p.code.replace(/\n$/, "").split("\n").length > SUGGESTION_PREVIEW);
-  return { parts, long };
-}
-
-// A comment body as plain Markdown: no HTML comments, images or tags. The same as plainBody in the reviews mod.
-function plainBody(body) {
-  return (body ?? "")
-    .replace(/<!-{2,3} start of ([\w-]+) -->[\s\S]*?<!-{2,3} end of \1 -->/g, "")
-    .replace(/<!--[\s\S]*?-->/g, "")
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
-    .replace(/<img[^>]*>/gi, "")
-    .replace(
-      /<a\s[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi,
-      (_m, href, text) => `[${text.replace(/<[^>]+>/g, "").trim() || href}](${href})`,
-    )
-    .replace(/<br\s*\/?>/gi, ", ")
-    .replace(/<\/?[a-z][^>]*>/gi, "")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
-}
-
 const THREADS = `query($owner: String!, $name: String!, $number: Int!) {
   viewer { login }
   repository(owner: $owner, name: $name) { pullRequest(number: $number) { reviewThreads(first: 100) { nodes {
@@ -64,151 +25,14 @@ const THREADS = `query($owner: String!, $name: String!, $number: Int!) {
     comments(first: 30) { totalCount nodes { id body url authorAssociation createdAt author { __typename login } reactionGroups { content viewerHasReacted reactors { totalCount } } } }
   } } } }
 }`;
-
-function place(s, ps) {
-  const tabs = new Set((s.tabs ?? []).map((t) => t.id));
-  return ps.find((p) => tabs.has(p.tab) && p.cwd)?.cwd || s.folder || home();
-}
-
-// "just now" under a minute, else "3m ago".
-const since = (ms) => (Date.now() - ms < 60000 ? "just now" : `${ago(new Date(ms).toISOString())} ago`);
-
-function ago(iso) {
-  const d = (Date.now() - new Date(iso).getTime()) / 1000;
-  return d < 3600
-    ? `${Math.max(1, Math.round(d / 60))}m`
-    : d < 86400
-      ? `${Math.round(d / 3600)}h`
-      : `${Math.round(d / 86400)}d`;
-}
-
-async function gh(args, cwd) {
-  const r = await exec("gh", args, { cwd });
-  if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim() || "gh failed");
-  return r.stdout;
-}
-
-function checkState(e) {
-  if (e.__typename === "StatusContext")
-    return e.state === "SUCCESS" ? "passed" : e.state === "PENDING" || e.state === "EXPECTED" ? "running" : "failed";
-  if (e.status !== "COMPLETED") return "running";
-  if (e.conclusion === "SUCCESS" || e.conclusion === "NEUTRAL") return "passed";
-  if (["SKIPPED", "CANCELLED", "STALE"].includes(e.conclusion)) return "skipped";
-  return "failed";
-}
-
-function toChecks(rollup) {
-  const latest = new Map();
-  for (const e of rollup ?? []) {
-    const key = e.__typename === "StatusContext" ? `status:${e.context}` : `${e.workflowName ?? ""}:${e.name}`;
-    const current = latest.get(key);
-    if (!current || (e.startedAt ?? "") >= (current.startedAt ?? "")) latest.set(key, e);
-  }
-  return [...latest.values()].map((e) => ({
-    name: e.name ?? e.context ?? "Check",
-    workflow: e.workflowName || null,
-    state: checkState(e),
-    url: e.detailsUrl ?? e.targetUrl ?? null,
-  }));
-}
-
-async function fetchStatus(cwd) {
-  let view;
-  try {
-    view = JSON.parse(
-      await gh(
-        [
-          "pr",
-          "view",
-          "--json",
-          "number,url,title,state,isDraft,reviewDecision,mergeable,baseRefName,headRefName,autoMergeRequest,statusCheckRollup",
-        ],
-        cwd,
-      ),
-    );
-  } catch (e) {
-    if (/no pull requests found/i.test(e.message)) return null;
-    throw e;
-  }
-  const [, owner, name, number] = view.url.match(/github\.com\/([^/]+)\/([^/]+)\/pull\/(\d+)/) ?? [];
-  let comments = [];
-  try {
-    const data = JSON.parse(
-      await gh(
-        [
-          "api",
-          "graphql",
-          "-f",
-          `query=${THREADS}`,
-          "-f",
-          `owner=${owner}`,
-          "-f",
-          `name=${name}`,
-          "-F",
-          `number=${number}`,
-        ],
-        cwd,
-      ),
-    ).data;
-    comments = data.repository.pullRequest.reviewThreads.nodes
-      .flatMap((thread) => {
-        const first = thread.comments.nodes[0];
-        // Threads you started are your own notes: nobody asks you to act on them.
-        if (thread.isResolved || !first || first.author?.login === data.viewer.login) return [];
-        return [
-          {
-            id: first.id,
-            threadId: thread.id,
-            author: first.author?.login ?? "ghost",
-            member: MEMBER.includes(first.authorAssociation) && first.author?.login !== data.viewer.login,
-            path: thread.path,
-            line: thread.line,
-            body: first.body,
-            url: first.url,
-            createdAt: first.createdAt,
-            replies: Math.max(thread.comments.totalCount - 1, 0),
-            reactions: (first.reactionGroups ?? []).map((g) => ({
-              content: g.content,
-              count: g.reactors?.totalCount ?? 0,
-              mine: Boolean(g.viewerHasReacted),
-            })),
-            bot: first.author?.__typename === "Bot",
-            thread: thread.comments.nodes.slice(1).map((c) => ({
-              id: c.id,
-              author: c.author?.login ?? "ghost",
-              bot: c.author?.__typename === "Bot",
-              body: c.body ?? "",
-              createdAt: c.createdAt,
-            })),
-          },
-        ];
-      })
-      .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
-  } catch {}
-  return {
-    ...view,
-    autoMerge: Boolean(view.autoMergeRequest),
-    checks: toChecks(view.statusCheckRollup),
-    comments,
-    fetchedAt: Date.now(),
-  };
-}
-
-const checkLine = (c) => `- ${c.workflow ? `${c.workflow} / ` : ""}${c.name}${c.url ? ` (${c.url})` : ""}`;
-const runIds = (c) => c.url?.match(/\/actions\/runs\/(\d+)(?:\/job\/(\d+))?/);
-const commentLines = (comments) =>
-  comments.flatMap((c) => [
-    `- @${c.author}${c.path ? ` on ${c.path}${c.line ? `:${c.line}` : ""}` : ""} (${c.url}, thread ${c.threadId}, first comment ${c.id}):`,
-    ...c.body.split("\n").map((l) => `  > ${l}`),
-  ]);
-
-const pr = (s) => `Pull request #${s.number} (${s.url}).`;
 const PROMPTS = {
   investigate: (s, checks) => [`/firehouse-pr-fix why ${pr(s)} Failed checks:`, ...checks.map(checkLine)].join("\n"),
   fix: (s, checks) => [`/firehouse-pr-fix fix ${pr(s)} Failed checks:`, ...checks.map(checkLine)].join("\n"),
   address: (s, comments) => [`/firehouse-pr-fix address ${pr(s)} Comments:`, ...commentLines(comments)].join("\n"),
   updateBase: (s) => updateBranchCommand(s.baseRefName),
 };
+
+export const updateBranchCommand = (base) => `/firehouse-update-branch ${base}`;
 
 export class PullRequestPanel {
   init(_props, cx) {
@@ -233,6 +57,7 @@ export class PullRequestPanel {
     if (!s) return null;
     const ps = panes();
     const path = shared("sessions.repoOf")?.[s.id] ?? place(s, ps);
+
     return { s, path, cwd: place(s, ps) };
   }
 
@@ -301,6 +126,7 @@ export class PullRequestPanel {
       });
       run("tab.select", { id: claude.tab });
       notify({ title: `Sent to ${agent.name}`, body: message.split("\n")[0], level: "success", timeout: 3000 });
+
       return;
     }
     const id = shared("sessions.claude")?.[c.s.id];
@@ -363,6 +189,7 @@ export class PullRequestPanel {
             .text_color(t.muted)
             .child(TextView.markdown(`comment-text-${k.id}-${n}-${open ? "all" : "short"}`, text).selectable(true)),
         );
+
         return;
       }
       const lines = part.code.replace(/\n$/, "").split("\n");
@@ -398,6 +225,7 @@ export class PullRequestPanel {
           ),
       );
     });
+
     return out.length ? out : [div().text_size(12).text_color(t.dim).child("(empty)")];
   }
 
@@ -425,6 +253,7 @@ export class PullRequestPanel {
           this.react(k, list, g.content, cx);
         })
         .child(`${EMOJI[g.content] ?? g.content} ${g.count}`);
+
     return v_flex()
       .gap(4)
       .pt(2)
@@ -469,6 +298,7 @@ export class PullRequestPanel {
             .children(
               Object.entries(EMOJI).map(([content, emoji]) => {
                 const mine = list.some((g) => g.content === content && g.mine);
+
                 return div()
                   .id(`pick-${k.id}-${content}`)
                   .px(6)
@@ -562,6 +392,7 @@ export class PullRequestPanel {
     if (this.reply?.id === k.id) {
       this.reply = null;
       cx.notify();
+
       return;
     }
     const state = TextareaState.new({ placeholder: "Reply", rows: 3 });
@@ -573,6 +404,7 @@ export class PullRequestPanel {
 
   replyBox(k, t) {
     const r = this.reply;
+
     return v_flex()
       .gap(6)
       .pt(4)
@@ -691,6 +523,7 @@ export class PullRequestPanel {
     const next = passAt ? ` Next check in ${minutes} min.` : "";
     if (why?.state === "waiting") return { short: "waiting", color: t.muted, text: `${why.text}${next}` };
     const recent = status?.state === "done" && Date.now() - status.at < 10 * 60000;
+
     return {
       short: "on",
       color: t.done,
@@ -704,6 +537,7 @@ export class PullRequestPanel {
     const rounds = shared("pr.autoFixRounds")?.[id] ?? [];
     const open = localStorage.getItem("autofix.rounds.open") === "1";
     const when = since;
+
     return v_flex()
       .pl(29)
       .pr(8)
@@ -794,6 +628,7 @@ export class PullRequestPanel {
 
   heading(text, t, right, toggle) {
     const label = div().flex_1().text_size(11).font_medium().text_color(t.dim).child(text.toUpperCase());
+
     return h_flex()
       .pt(16)
       .pb(6)
@@ -904,6 +739,7 @@ export class PullRequestPanel {
             "This repo isn't on GitHub yet. Push it to a GitHub repo to open a pull request.",
           ),
         );
+
       return frame(empty("pr-open", "Couldn't load the pull request", error));
     }
     if (!entry) return frame(div().pt(14).text_size(12.5).text_color(t.dim).child("Loading…"));
@@ -912,6 +748,7 @@ export class PullRequestPanel {
       // Auto-fix can be on before the pull request exists: it waits for one, then starts.
       const autoFix = Boolean(shared("pr.autoFix")?.[c.s.id]);
       const fix = autoFix ? this.fixInfo(c.s.id, t) : null;
+
       return frame(
         v_flex()
           .child(
@@ -1156,6 +993,7 @@ export class PullRequestPanel {
     const shownComments = who === "bots" ? bots : who === "humans" ? s.comments.filter((k) => !k.bot) : s.comments;
     const whoChip = (id, label, count) => {
       const on = who === id;
+
       return h_flex()
         .id(`who-${id}`)
         .px(8)
@@ -1175,6 +1013,7 @@ export class PullRequestPanel {
         .child(div().px(5).rounded(7).bg(t.raised).text_size(10.5).text_color(t.muted).child(String(count)));
     };
     const busy = Boolean(this.busy);
+
     return frame(
       v_flex()
         .child(
@@ -1310,6 +1149,7 @@ export class PullRequestPanel {
           const autoOpen =
             localStorage.getItem("auto.open") === "1" || Boolean(fix?.attentionAt && fix.attentionAt > foldedAt);
           const on = [autoFix && `Fix ${fix.short}`, autoMerge && "Merge", autoSettle && "Settle"].filter(Boolean);
+
           return el
             .child(divider().mt(14))
             .child(
@@ -1480,4 +1320,203 @@ export class PullRequestPanel {
         ),
     );
   }
+}
+
+function ICON(name) {
+  return `mods/sessions/assets/${name}.svg`;
+}
+
+// The parts of a comment: Markdown text and GitHub suggestion blocks. long: it has more than the folded card shows.
+function commentParts(body) {
+  const text = plainBody(body);
+  const parts = [];
+  let at = 0;
+  for (const m of text.matchAll(/```suggestion[^\n]*\n([\s\S]*?)```/g)) {
+    const before = text.slice(at, m.index).trim();
+    if (before) parts.push({ kind: "text", text: before });
+    parts.push({ kind: "suggestion", code: m[1] });
+    at = m.index + m[0].length;
+  }
+  const rest = text.slice(at).trim();
+  if (rest) parts.push({ kind: "text", text: rest });
+  const chars = parts.filter((p) => p.kind === "text").reduce((n, p) => n + p.text.length, 0);
+  const long =
+    chars > COMMENT_PREVIEW ||
+    parts.some((p) => p.kind === "suggestion" && p.code.replace(/\n$/, "").split("\n").length > SUGGESTION_PREVIEW);
+
+  return { parts, long };
+}
+
+// A comment body as plain Markdown: no HTML comments, images or tags. The same as plainBody in the reviews mod.
+function plainBody(body) {
+  return (body ?? "")
+    .replace(/<!-{2,3} start of ([\w-]+) -->[\s\S]*?<!-{2,3} end of \1 -->/g, "")
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
+    .replace(/<img[^>]*>/gi, "")
+    .replace(
+      /<a\s[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi,
+      (_m, href, text) => `[${text.replace(/<[^>]+>/g, "").trim() || href}](${href})`,
+    )
+    .replace(/<br\s*\/?>/gi, ", ")
+    .replace(/<\/?[a-z][^>]*>/gi, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+function place(s, ps) {
+  const tabs = new Set((s.tabs ?? []).map((t) => t.id));
+
+  return ps.find((p) => tabs.has(p.tab) && p.cwd)?.cwd || s.folder || home();
+}
+
+// "just now" under a minute, else "3m ago".
+function since(ms) {
+  return Date.now() - ms < 60000 ? "just now" : `${ago(new Date(ms).toISOString())} ago`;
+}
+
+function ago(iso) {
+  const d = (Date.now() - new Date(iso).getTime()) / 1000;
+
+  return d < 3600
+    ? `${Math.max(1, Math.round(d / 60))}m`
+    : d < 86400
+      ? `${Math.round(d / 3600)}h`
+      : `${Math.round(d / 86400)}d`;
+}
+
+async function gh(args, cwd) {
+  const r = await exec("gh", args, { cwd });
+  if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim() || "gh failed");
+
+  return r.stdout;
+}
+
+function checkState(e) {
+  if (e.__typename === "StatusContext")
+    return e.state === "SUCCESS" ? "passed" : e.state === "PENDING" || e.state === "EXPECTED" ? "running" : "failed";
+  if (e.status !== "COMPLETED") return "running";
+  if (e.conclusion === "SUCCESS" || e.conclusion === "NEUTRAL") return "passed";
+  if (["SKIPPED", "CANCELLED", "STALE"].includes(e.conclusion)) return "skipped";
+
+  return "failed";
+}
+
+function toChecks(rollup) {
+  const latest = new Map();
+  for (const e of rollup ?? []) {
+    const key = e.__typename === "StatusContext" ? `status:${e.context}` : `${e.workflowName ?? ""}:${e.name}`;
+    const current = latest.get(key);
+    if (!current || (e.startedAt ?? "") >= (current.startedAt ?? "")) latest.set(key, e);
+  }
+
+  return [...latest.values()].map((e) => ({
+    name: e.name ?? e.context ?? "Check",
+    workflow: e.workflowName || null,
+    state: checkState(e),
+    url: e.detailsUrl ?? e.targetUrl ?? null,
+  }));
+}
+
+async function fetchStatus(cwd) {
+  let view;
+  try {
+    view = JSON.parse(
+      await gh(
+        [
+          "pr",
+          "view",
+          "--json",
+          "number,url,title,state,isDraft,reviewDecision,mergeable,baseRefName,headRefName,autoMergeRequest,statusCheckRollup",
+        ],
+        cwd,
+      ),
+    );
+  } catch (e) {
+    if (/no pull requests found/i.test(e.message)) return null;
+    throw e;
+  }
+  const [, owner, name, number] = view.url.match(/github\.com\/([^/]+)\/([^/]+)\/pull\/(\d+)/) ?? [];
+  let comments = [];
+  try {
+    const data = JSON.parse(
+      await gh(
+        [
+          "api",
+          "graphql",
+          "-f",
+          `query=${THREADS}`,
+          "-f",
+          `owner=${owner}`,
+          "-f",
+          `name=${name}`,
+          "-F",
+          `number=${number}`,
+        ],
+        cwd,
+      ),
+    ).data;
+    comments = data.repository.pullRequest.reviewThreads.nodes
+      .flatMap((thread) => {
+        const first = thread.comments.nodes[0];
+        // Threads you started are your own notes: nobody asks you to act on them.
+        if (thread.isResolved || !first || first.author?.login === data.viewer.login) return [];
+
+        return [
+          {
+            id: first.id,
+            threadId: thread.id,
+            author: first.author?.login ?? "ghost",
+            member: MEMBER.includes(first.authorAssociation) && first.author?.login !== data.viewer.login,
+            path: thread.path,
+            line: thread.line,
+            body: first.body,
+            url: first.url,
+            createdAt: first.createdAt,
+            replies: Math.max(thread.comments.totalCount - 1, 0),
+            reactions: (first.reactionGroups ?? []).map((g) => ({
+              content: g.content,
+              count: g.reactors?.totalCount ?? 0,
+              mine: Boolean(g.viewerHasReacted),
+            })),
+            bot: first.author?.__typename === "Bot",
+            thread: thread.comments.nodes.slice(1).map((c) => ({
+              id: c.id,
+              author: c.author?.login ?? "ghost",
+              bot: c.author?.__typename === "Bot",
+              body: c.body ?? "",
+              createdAt: c.createdAt,
+            })),
+          },
+        ];
+      })
+      .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+  } catch {}
+
+  return {
+    ...view,
+    autoMerge: Boolean(view.autoMergeRequest),
+    checks: toChecks(view.statusCheckRollup),
+    comments,
+    fetchedAt: Date.now(),
+  };
+}
+
+function checkLine(c) {
+  return `- ${c.workflow ? `${c.workflow} / ` : ""}${c.name}${c.url ? ` (${c.url})` : ""}`;
+}
+
+function runIds(c) {
+  return c.url?.match(/\/actions\/runs\/(\d+)(?:\/job\/(\d+))?/);
+}
+
+function commentLines(comments) {
+  return comments.flatMap((c) => [
+    `- @${c.author}${c.path ? ` on ${c.path}${c.line ? `:${c.line}` : ""}` : ""} (${c.url}, thread ${c.threadId}, first comment ${c.id}):`,
+    ...c.body.split("\n").map((l) => `  > ${l}`),
+  ]);
+}
+
+function pr(s) {
+  return `Pull request #${s.number} (${s.url}).`;
 }

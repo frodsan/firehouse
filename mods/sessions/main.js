@@ -42,74 +42,12 @@ import {
   notify,
 } from "herdr";
 
-const ICON = (name) => `mods/sessions/assets/${name}.svg`;
 const GIT_REFRESH_MS = 60000;
 const PR_FRESH_MS = 5000;
-const CHATS_DIR = () => `${appHome()}/data/chats`;
-const CHATS_CWD = () => `${CHATS_DIR()}/workspace`;
-const isChatSpace = (s) => s.folder === CHATS_CWD() || Object.values(map("chats.space")).includes(s.id);
-// Chats and older Firehouse spaces run in folders under data/. They are not repos, so session lists skip them.
-const isSideSpace = (s) => isChatSpace(s) || String(s.folder ?? "").startsWith(`${appHome()}/data/`);
-// The pull requests the Reviews list counts as waiting: not drafts, unless assigned to you, not reviewed, not snoozed,
-// and not one assigned to you that you approved.
-// The header dot and tooltip use it.
-const reviewsWaiting = () => {
-  const settled = map("reviews.settled");
-  const snoozed = map("reviews.snoozed");
-  // Pull requests you only commented on count once someone replied, as in the Reviews list.
-  const commented = Object.values(settled).filter((e) => e.reason === "commented" && (e.replied || e.again)).length;
-  return (
-    commented +
-    (shared("reviews.list")?.items ?? []).filter(
-      (pr) =>
-        (!pr.isDraft || pr.assigned) &&
-        !(pr.assigned && pr.reviews?.some((v) => v.author === shared("reviews.list")?.me && v.state === "APPROVED")) &&
-        !settled[pr.url] &&
-        !(
-          (snoozed[pr.url]?.until ?? 0) > Date.now() &&
-          (!snoozed[pr.url]?.head || snoozed[pr.url].head === pr.headRefOid)
-        ),
-    ).length
-  );
-};
-function snoozeStore(menu, until) {
-  const all = { ...map(menu.store) };
-  delete all[menu.id];
-  if (until) all[menu.id] = { ...menu.extra, until };
-  setShared(menu.store, all);
-}
-
-const prInterval = () => {
-  const rate = shared("github.rateLimit");
-  if (!rate || Date.parse(rate.resetAt) < Date.now()) return PR_FRESH_MS;
-  return rate.remaining < 100 ? 120000 : rate.remaining < 500 ? 30000 : PR_FRESH_MS;
-};
 const REVIEW_CHECK_MS = 2 * 60000;
 const AUTO_FIX_MS = 2 * 60000;
 // How long auto-fix waits while you are in the session, before it sends the round anyway.
 const OFFER_WAIT_MS = 3 * 60000;
-// What auto-fix decided for a session on its last pass, so the panel and the sidebar can say why it waits.
-// pr.autoFixWhy: { [space id]: { state: "watching" | "waiting" | "fixing", text, at } }.
-// pr.autoFixRounds: { [space id]: the last 5 rounds, newest first: { at, what, result?, done? } }.
-function setFixWhy(id, state, text) {
-  const all = { ...shared("pr.autoFixWhy") };
-  if (all[id]?.state === state && all[id]?.text === text) {
-    all[id] = { ...all[id], at: Date.now() };
-  } else all[id] = { state, text, at: Date.now() };
-  setShared("pr.autoFixWhy", all);
-}
-function addFixRound(id, what) {
-  const all = { ...shared("pr.autoFixRounds") };
-  all[id] = [{ at: Date.now(), what }, ...(all[id] ?? [])].slice(0, 5);
-  setShared("pr.autoFixRounds", all);
-}
-function endFixRound(id, result, needsYou) {
-  const all = { ...shared("pr.autoFixRounds") };
-  const [last, ...rest] = all[id] ?? [];
-  if (!last || last.done) return;
-  all[id] = [{ ...last, result, done: Date.now(), needsYou: Boolean(needsYou) }, ...rest];
-  setShared("pr.autoFixRounds", all);
-}
 const MEMBER = ["OWNER", "MEMBER", "COLLABORATOR"];
 const THREADS = `query($owner: String!, $name: String!, $number: Int!) {
   viewer { login }
@@ -121,286 +59,12 @@ const THREADS = `query($owner: String!, $name: String!, $number: Int!) {
   } } } }
 }`;
 
-function failedCheck(e) {
-  if (e.__typename === "StatusContext") return !["SUCCESS", "PENDING", "EXPECTED"].includes(e.state);
-  return e.status === "COMPLETED" && !["SUCCESS", "NEUTRAL", "SKIPPED", "CANCELLED", "STALE"].includes(e.conclusion);
-}
-
 const AGENT_REPLY = /\[AI-generated\]/;
-const isReviewBot = (author) => author?.__typename === "Bot";
-const AUTOFIX_DIR = () => `${appHome()}/data/autofix`;
 const AUTOFIX_ROUNDS = 5;
 
 const requiredCache = {};
-async function requiredChecks(repo, base, cwd, on) {
-  const key = `${repo}@${base}`;
-  const cached = requiredCache[key];
-  if (cached && Date.now() - cached.at < 6 * 60 * 60000) return cached.names;
-  const r = await exec("gh", ["api", `repos/${repo}/rules/branches/${encodeURIComponent(base)}`], { cwd, on }).catch(
-    () => null,
-  );
-  const names =
-    r?.code === 0
-      ? JSON.parse(r.stdout)
-          .filter((x) => x.type === "required_status_checks")
-          .flatMap((x) => (x.parameters?.required_status_checks ?? []).map((c) => c.context))
-      : [];
-  requiredCache[key] = { names: [...new Set(names)], at: Date.now() };
-  return requiredCache[key].names;
-}
-
-async function autoFixState(cwd, on) {
-  const r = await exec(
-    "gh",
-    ["pr", "view", "--json", "number,url,state,isDraft,headRefOid,baseRefName,mergeable,statusCheckRollup"],
-    { cwd, on },
-  );
-  // No pull request yet is not an error: auto-fix can be on and wait for one.
-  if (r.code !== 0) return /no pull requests found/i.test(r.stderr ?? "") ? { state: "NONE" } : null;
-  const view = JSON.parse(r.stdout);
-  const latest = new Map();
-  for (const e of view.statusCheckRollup ?? []) {
-    const key = e.__typename === "StatusContext" ? `status:${e.context}` : `${e.workflowName ?? ""}:${e.name}`;
-    const current = latest.get(key);
-    if (!current || (e.startedAt ?? "") >= (current.startedAt ?? "")) latest.set(key, e);
-  }
-  const [, owner, name, number] = view.url.match(/github\.com\/([^/]+)\/([^/]+)\/pull\/(\d+)/) ?? [];
-  const required = await requiredChecks(`${owner}/${name}`, view.baseRefName, cwd, on);
-  const failedEntries = [...latest.entries()].filter(([, e]) => failedCheck(e));
-  const requiredFailing = failedEntries
-    .filter(([, e]) => required.includes(e.name ?? e.context))
-    .map(([, e]) => e.name ?? e.context);
-  const counted = required.length && !requiredFailing.length ? [] : failedEntries;
-  const failing = counted.map(([key, e]) => ({
-    key: `${view.headRefOid}:${key}`,
-    line: `- ${e.workflowName ? `${e.workflowName} / ` : ""}${e.name ?? e.context}${required.includes(e.name ?? e.context) ? " (required)" : ""}${(e.detailsUrl ?? e.targetUrl) ? ` (${e.detailsUrl ?? e.targetUrl})` : ""}`,
-  }));
-  const requiredPending = required.length
-    ? [...latest.values()].some(
-        (e) =>
-          required.includes(e.name ?? e.context) &&
-          (e.__typename === "StatusContext"
-            ? e.state === "PENDING" || e.state === "EXPECTED"
-            : e.status !== "COMPLETED"),
-      )
-    : null;
-  const pending = [...latest.values()].some((e) =>
-    e.__typename === "StatusContext" ? e.state === "PENDING" || e.state === "EXPECTED" : e.status !== "COMPLETED",
-  );
-  let threads = [];
-  let unresolved = null;
-  let disliked = [];
-  const g = await exec(
-    "gh",
-    [
-      "api",
-      "graphql",
-      "-f",
-      `query=${THREADS}`,
-      "-f",
-      `owner=${owner}`,
-      "-f",
-      `name=${name}`,
-      "-F",
-      `number=${number}`,
-    ],
-    { cwd, on },
-  ).catch(() => null);
-  if (g?.code === 0) {
-    const data = JSON.parse(g.stdout).data;
-    const me = data.viewer.login;
-    unresolved = data.repository.pullRequest.reviewThreads.nodes.filter((thread) => !thread.isResolved).length;
-    disliked = data.repository.pullRequest.reviewThreads.nodes.flatMap((thread) =>
-      thread.comments.nodes
-        .filter((c) => c.author?.login === me && AGENT_REPLY.test(c.body ?? ""))
-        .flatMap((c) =>
-          (c.reactions?.nodes ?? [])
-            .filter((x) => x.content === "THUMBS_DOWN" && x.user?.login && x.user.login !== me)
-            .map((x) => ({ key: `dislike:${c.id}:${x.user.login}`, by: x.user.login, url: c.url })),
-        ),
-    );
-    threads = data.repository.pullRequest.reviewThreads.nodes.flatMap((thread) => {
-      const all = thread.comments.nodes;
-      const first = all[0];
-      if (thread.isResolved || !first) return [];
-      const login = first.author?.login ?? "ghost";
-      const origin =
-        login === me
-          ? "author"
-          : isReviewBot(first.author)
-            ? "bot"
-            : MEMBER.includes(first.authorAssociation)
-              ? "human"
-              : null;
-      if (!origin) return [];
-      const reactions = (first.reactions?.nodes ?? []).filter((x) => x.user?.login === me).map((x) => x.content);
-      if (reactions.includes("THUMBS_DOWN") || reactions.includes("CONFUSED")) return [];
-      const reply =
-        all
-          .slice(1)
-          .reverse()
-          .find((c) => c.author?.login === me && !AGENT_REPLY.test(c.body ?? "")) ?? null;
-      const last = all[all.length - 1];
-      if (origin !== "author" && last.author?.login === me && (!reply || last.id !== reply.id)) return [];
-      const signal =
-        origin === "author"
-          ? "the author's own comment"
-          : reply
-            ? `the author's reply: ${reply.body.replace(/\s+/g, " ").slice(0, 300)}`
-            : reactions.includes("THUMBS_UP")
-              ? "the author's 👍"
-              : null;
-      return [
-        {
-          key: `${thread.id}:${last.id}`,
-          thread: thread.id,
-          comment: first.id,
-          origin,
-          author: login,
-          path: thread.path,
-          line: thread.line,
-          body: first.body,
-          url: first.url,
-          signal,
-        },
-      ];
-    });
-    for (const review of data.repository.pullRequest.reviews?.nodes ?? []) {
-      const login = review.author?.login ?? "ghost";
-      const body = (review.body ?? "").replace(/\n-{3,}\n_Was this review helpful[\s\S]*$/, "").trim();
-      if (!body || login === me || review.state === "APPROVED" || review.state === "DISMISSED") continue;
-      const origin = isReviewBot(review.author) ? "bot" : MEMBER.includes(review.authorAssociation) ? "human" : null;
-      if (!origin) continue;
-      if (origin === "bot" && !/\*\*(🔴|🟡|💬|🟣)/u.test(body)) continue;
-      const reactions = (review.reactions?.nodes ?? []).filter((x) => x.user?.login === me).map((x) => x.content);
-      if (reactions.length) continue;
-      threads.push({
-        key: `review:${review.id}`,
-        review: review.id,
-        origin,
-        author: login,
-        body,
-        url: review.url,
-        signal: null,
-      });
-    }
-  }
-  const conflict = view.mergeable === "CONFLICTING";
-  const readyForReview =
-    view.isDraft &&
-    !conflict &&
-    !failing.length &&
-    !(requiredPending ?? pending) &&
-    latest.size > 0 &&
-    unresolved === 0;
-  return { ...view, failing, requiredFailing, threads, disliked, conflict, readyForReview, pending };
-}
-
-function autoFixPrompt(state, parts) {
-  const out = [`/firehouse-pr-autofix Auto-fix round for PR #${state.number} (${state.url}).`];
-  if (parts.conflict) out.push(`Merge conflicts with ${state.baseRefName}.`);
-  if (parts.checks.length)
-    out.push(
-      [
-        `Failing checks on ${state.headRefOid.slice(0, 8)}:`,
-        ...parts.checks.map((c) => c.line),
-        ...(state.requiredFailing?.length
-          ? [
-              `Required checks that fail: ${state.requiredFailing.join(", ")}. Fix only what makes these fail. Checks that are not required may fail on their own; leave them alone.`,
-            ]
-          : []),
-      ].join("\n"),
-    );
-  if (parts.threads.length)
-    out.push(
-      [
-        `Review comments (${parts.threads.length}):`,
-        ...parts.threads.flatMap((t) => [
-          t.review
-            ? `- [${t.origin}] review summary by @${t.author} — ${t.url} (review ${t.review})`
-            : `- [${t.origin}] @${t.author}${t.path ? ` on ${t.path}${t.line ? `:${t.line}` : ""}` : ""} — ${t.url} (thread ${t.thread}, first comment ${t.comment})${t.signal ? ` — ${t.signal}` : ""}`,
-          ...t.body
-            .slice(0, 1200)
-            .split("\n")
-            .map((l) => `  > ${l}`),
-        ]),
-      ].join("\n"),
-    );
-  return out.join("\n\n");
-}
-
-function setAutoFix(id, on) {
-  const all = { ...map("pr.autoFix") };
-  // kick: run the first round as soon as Claude is idle, even while you look at the session.
-  if (on) all[id] = { handled: [], rounds: 0, kick: true };
-  else delete all[id];
-  setShared("pr.autoFix", all);
-  const status = { ...map("pr.autoFixStatus") };
-  delete status[id];
-  setShared("pr.autoFixStatus", status);
-}
 const DEFAULT_BRANCHES = new Set(["master", "main"]);
-function inLayout(id) {
-  const find = (node) => (node?.id === id ? node : (node?.children ?? []).map(find).find(Boolean));
-  return Boolean(find(layout()));
-}
-function sidebarList() {
-  const find = (node, id) => (node?.id === id ? node : (node?.children ?? []).map((c) => find(c, id)).find(Boolean));
-  return find(layout(), "sidebar-lists")?.active ?? "sessions";
-}
-function listVisible() {
-  const find = (node, id) => (node?.id === id ? node : (node?.children ?? []).map((c) => find(c, id)).find(Boolean));
-  const lists = find(layout(), "sidebar-lists");
-  return !lists || lists.type !== "stack" || (lists.active ?? "sessions") === "sessions";
-}
-const extensions = () => [...(shared("sidebar.extensions") ?? [])].sort((a, b) => (a.order ?? 50) - (b.order ?? 50));
-async function loadExtensions() {
-  const r = await exec("sh", [
-    "-c",
-    'for f in "$1"/mods/*/sidebar.json; do [ -f "$f" ] && { printf "%s\\n" "$f"; cat "$f"; printf "\\n\\036\\n"; }; done',
-    "sh",
-    appHome(),
-  ]).catch(() => null);
-  const list = [];
-  for (const chunk of (r?.stdout ?? "").split("\u001e")) {
-    const text = chunk.trim();
-    if (!text) continue;
-    const newline = text.indexOf("\n");
-    try {
-      list.push(JSON.parse(text.slice(newline + 1)));
-    } catch {}
-  }
-  if (JSON.stringify(list) !== JSON.stringify(shared("sidebar.extensions") ?? []))
-    setShared("sidebar.extensions", list);
-}
 const TOOLS = { files: { name: "Files", script: "nvim ." }, changes: { name: "Changes", script: "lazygit" } };
-export function toolPane(kind, s, ps = panes()) {
-  const id = (shared("tools.panes") ?? {})[`${s?.id}|${kind}`];
-  return id ? (ps.find((p) => p.pane === id) ?? null) : null;
-}
-const autoNotify = (n) => (conf().autoToasts ? notify(n) : null);
-// Herdr's confirm dialog has a fixed height, so it grows with its text: 180px holds 3 lines of about 52 characters.
-const confirmHeight = (detail) =>
-  114 +
-  22 *
-    Math.max(
-      3,
-      String(detail ?? "")
-        .split("\n")
-        .reduce((n, line) => n + Math.max(1, Math.ceil(line.length / 52)), 0),
-    );
-const confirmRemove = (title, detail, name, args = {}) =>
-  openOverlay({
-    mod: "confirm",
-    kind: "dialog",
-    width: 420,
-    height: confirmHeight(detail),
-    props: { title, detail, command: { name, args } },
-  });
-const dayAt = (days, hour, minute = 0) => {
-  const d = new Date();
-  return new Date(d.getFullYear(), d.getMonth(), d.getDate() + days, hour, minute).getTime();
-};
 const DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const SNOOZE = [
   ["1h", "In 1 hour", () => Date.now() + 60 * 60000],
@@ -409,49 +73,6 @@ const SNOOZE = [
   ["week", "Next week", () => dayAt((1 - new Date().getDay() + 7) % 7 || 7, conf().tomorrowHour)],
 ];
 const WEEKDAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
-
-export function parseSnooze(text) {
-  const value = text.trim().toLowerCase();
-  if (!value) return null;
-  const span = value.match(/^(\d+(?:\.\d+)?)\s*(m|min|mins|minutes?|h|hr|hrs|hours?|d|days?)$/);
-  if (span) {
-    const n = Number(span[1]);
-    const unit = span[2][0];
-    return Date.now() + n * (unit === "m" ? 60000 : unit === "h" ? 3600000 : 86400000);
-  }
-  const timed = value.match(/^(?:(tomorrow|tmr|[a-z]{3})[a-z]*\s+)?(\d{1,2})(?:[:h.](\d{2}))?\s*(am|pm)?$/);
-  if (!timed) return null;
-  let hour = Number(timed[2]);
-  const minute = Number(timed[3] ?? 0);
-  if (timed[4] === "pm" && hour < 12) hour += 12;
-  if (timed[4] === "am" && hour === 12) hour = 0;
-  if (hour > 23 || minute > 59) return null;
-  const day = timed[1];
-  if (!day) {
-    const today = dayAt(0, hour, minute);
-    return today > Date.now() ? today : dayAt(1, hour, minute);
-  }
-  if (day === "tomorrow" || day === "tmr") return dayAt(1, hour, minute);
-  const target = WEEKDAYS.indexOf(day);
-  if (target === -1) return null;
-  return dayAt((target - new Date().getDay() + 7) % 7 || 7, hour, minute);
-}
-
-function snoozeHint(until) {
-  const d = new Date(until);
-  const time = `${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")}`;
-  const days = Math.round(
-    (new Date(d.getFullYear(), d.getMonth(), d.getDate()) - new Date(new Date().toDateString())) / 86400000,
-  );
-  if (days === 0) return time;
-  if (days === 1) return `tomorrow ${time}`;
-  return `${DAY_NAMES[d.getDay()].slice(0, 3)} ${time}`;
-}
-
-const base = (path) => (path ?? "").replace(/\/+$/, "").split("/").pop() || "~";
-const byName = (a, b) => a.localeCompare(b, undefined, { sensitivity: "base", numeric: true });
-const map = (key) => shared(key) ?? {};
-const newId = () => Math.random().toString(36).slice(2, 10);
 const MODELS = [
   [null, "Default model"],
   ["fable", "Fable"],
@@ -563,59 +184,7 @@ rm -f "$MESSAGE_FILE"
 exec "$@" "$TEXT"
 `;
 
-function fallbackSlug(text) {
-  const words = text
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, " ")
-    .trim()
-    .split(" ")
-    .filter((w) => w && !FILLER.has(w));
-  return words.slice(0, 4).join("-").slice(0, 40).replace(/-+$/, "") || "session";
-}
-
-// Claude Code's own default model and effort: ANTHROPIC_MODEL, then model and effortLevel in ~/.claude/settings.json.
-// The model shows as a name like "Opus 5.5". Effort is null when Claude picks it.
-async function claudeDefaults() {
-  const settings = JSON.parse((await readTextFile(`${home()}/.claude/settings.json`).catch(() => null)) ?? "{}");
-  const env = await shellRun('printf %s "$ANTHROPIC_MODEL"', []).catch(() => null);
-  const id = env?.stdout?.trim() || settings.model || null;
-  const m = id?.match(/(opus|sonnet|haiku|fable)(?:-(\d+)(?:-(\d+))?)?/i);
-  const model = m
-    ? `${m[1][0].toUpperCase()}${m[1].slice(1).toLowerCase()}${m[2] ? ` ${m[2]}${m[3] && m[3].length < 3 ? `.${m[3]}` : ""}` : ""}`
-    : id;
-  return { model, effort: settings.effortLevel ?? null };
-}
-
-async function shellRun(script, args) {
-  const shell = await exec("sh", [
-    "-c",
-    "dscl . -read \"/Users/$USER\" UserShell 2>/dev/null | awk '{print $2}'",
-  ]).catch(() => null);
-  return exec(shell?.stdout.trim() || "/bin/zsh", ["-ilc", script, "sh", ...args]);
-}
-
 const KEY_MODIFIERS = { ctrl: "⌃", alt: "⌥", shift: "⇧", cmd: "⌘" };
-function keyOf(action) {
-  return keys().find((k) => k.action === action || k.action.startsWith(`${action}:`))?.keys ?? null;
-}
-function prettyKey(combo) {
-  const parts = combo.split(" ")[0].split("-");
-  const key = parts.pop();
-  const mods = Object.keys(KEY_MODIFIERS)
-    .filter((m) => parts.includes(m))
-    .map((m) => KEY_MODIFIERS[m])
-    .join("");
-  return (
-    mods +
-    ({ up: "↑", down: "↓", left: "←", right: "→", enter: "↵", escape: "Esc", "/": "/", ",": "," }[key] ??
-      key.toUpperCase())
-  );
-}
-const keyLabel = (action) => (keyOf(action) ? prettyKey(keyOf(action)) : null);
-// "Label (⇧⌘N)" with the key keys.json binds to action, or the label alone when none.
-const withKey = (text, action) => (keyLabel(action) ? `${text} (${keyLabel(action)})` : text);
 
 const WELCOME_TOOLS = [
   ["wt", "command -v wt", "Creates the worktree of each new session.", "brew install worktrunk"],
@@ -629,7 +198,6 @@ const WELCOME_TOOLS = [
   ["lazygit", "command -v lazygit", "Changes opens lazygit beside the agent.", "brew install lazygit"],
 ];
 const WELCOME_SKILLS = ["firehouse-pr-autofix", "firehouse-pr-fix", "firehouse-update-branch", "firehouse-spin-off"];
-const SKILLS_DIR = () => `${home()}/.claude/skills`;
 // Installs the skills of the release of version $1: each skills/firehouse-<name> goes to ~/.agents/skills,
 // which opencode and other coding agents read, with a link from ~/.claude/skills for Claude Code. A skill
 // that is a link already comes from a clone, where dev/install.sh keeps it. The old plugin folder,
@@ -647,299 +215,8 @@ for S in "$T"/firehouse-*/skills/firehouse-*/; do
 done
 [ -L "$HOME/.claude/skills/firehouse" ] || rm -rf "$HOME/.claude/skills/firehouse"`;
 
-async function branchSlug(text, folder) {
-  const repo = base(folder)
-    .toLowerCase()
-    .split(/[^a-z0-9]+/);
-  try {
-    const answer = await quickAsk(
-      AGENTS[newSessionAgent()],
-      `${BRANCH_PROMPT}\n\n<request>\n${text.slice(0, 1600)}\n</request>\n\nBranch:`,
-      quickFlagsFor(newSessionAgent()),
-      shellRun,
-    );
-    const slug = answer
-      ? answer
-          .split("\n")
-          .pop()
-          .toLowerCase()
-          .replace(/[^a-z0-9]+/g, "-")
-          .replace(/^-+|-+$/g, "")
-      : "";
-    const words = slug.split("-").filter((w) => w && !repo.includes(w));
-    if (words.length && words.length <= 7 && slug.length <= 48) return words.join("-");
-  } catch {}
-  return fallbackSlug(text);
-}
-
 let composerKeysBound = false;
-
-async function ensureStartScript() {
-  const dir = `${appHome()}/data/new-session`;
-  await exec("mkdir", ["-p", dir]);
-  const scriptPath = `${dir}/start.sh`;
-  const current = await readTextFile(scriptPath).catch(() => null);
-  if (current !== START_SCRIPT) await writeTextFile(scriptPath, START_SCRIPT, current);
-  // The script that creates an opencode session with its model, effort and note, before the start script opens it.
-  const sessionScript = `${dir}/opencode-session.sh`;
-  const currentSession = await readTextFile(sessionScript).catch(() => null);
-  if (currentSession !== OPENCODE_SESSION_SCRIPT)
-    await writeTextFile(sessionScript, OPENCODE_SESSION_SCRIPT, currentSession);
-  return { dir, scriptPath, sessionScript };
-}
-
-const SPINOFF_DIR = () => `${appHome()}/data/spinoff`;
-
-async function spinOff(req) {
-  const cwd = (req.cwd ?? "").replace(/\/+$/, "");
-  const brief = (req.brief ?? "").trim();
-  if (!cwd || !brief) throw new Error("A spin-off needs the source folder (cwd) and a brief.");
-  const common = await exec("git", ["-C", cwd, "rev-parse", "--path-format=absolute", "--git-common-dir"]);
-  if (common.code !== 0) throw new Error(`${cwd} is not in a git repo.`);
-  const root = common.stdout.trim().replace(/\/\.git\/?$/, "");
-  const current = (await exec("git", ["-C", cwd, "branch", "--show-current"])).stdout.trim();
-  const stack = req.base === "stack" && current ? current : "";
-  const ps = panes();
-  const source = spaces().find((sp) => place(sp, ps).replace(/\/+$/, "") === cwd) ?? null;
-  const sourceName = source?.name ?? base(cwd);
-  const name = sessionName(req.title || brief);
-  const branch = `${conf().branchPrefix}${await branchSlug(name, root)}-${Math.random().toString(16).slice(2, 6)}`;
-  const note = [
-    `This session was spun off from the session "${sourceName}" (worktree ${cwd}). You work in a new worktree (your current folder) on branch ${branch}, based on ${stack || "the default branch"}.`,
-    `Do not edit files in ${cwd}: it belongs to the other session.`,
-    stack ? `If you open a pull request, use ${stack} as its base branch.` : "",
-  ]
-    .filter(Boolean)
-    .join(" ");
-  const { dir, scriptPath, sessionScript } = await ensureStartScript();
-  const messagePath = `${dir}/${newId()}.txt`;
-  await writeTextFile(messagePath, brief, null);
-  const previous = spaces().find((sp) => sp.active)?.id ?? null;
-  const focus = Boolean(shared("focus.on")) || Boolean(source && map("focus.starred")[source.id]);
-  setShared("sessions.pending", [
-    ...(shared("sessions.pending") ?? []),
-    {
-      name,
-      section: source ? (map("sessions.membership")[source.id] ?? null) : null,
-      focus,
-      where: `${messagePath}.dir`,
-      at: Date.now(),
-    },
-  ]);
-  // The new session uses the agent of the session it comes from.
-  const agent = source ? agentOf(source.id) : AGENTS[newSessionAgent()];
-  const session = agent.newSessionId();
-  setShared(
-    "sessions.pending",
-    (shared("sessions.pending") ?? []).map((p) =>
-      p.where === `${messagePath}.dir` ? { ...p, agent: agent.id, claude: session } : p,
-    ),
-  );
-  const argv = agent.start({ mode: req.mode || "auto", note: agent.id === "claude" ? note : null, session });
-  const pre = await startArgs(agent, { dir, sessionScript, session, note: agent.id === "claude" ? null : note });
-  run("space.new", {
-    name,
-    folder: root,
-    machine: source?.machine ?? "",
-    argv: ["env", `HERDR_BASE=${stack}`, ...pre.slice(1), "sh", scriptPath, root, branch, messagePath, "1", ...argv],
-  });
-  if (previous) run("space.select", { id: previous });
-  autoNotify({
-    title: `Spun off “${name}”`,
-    body: stack ? `${branch}, stacked on ${stack}` : branch,
-    level: "success",
-    timeout: 5000,
-  });
-}
 const PR_LINK = /https:\/\/github\.com\/([^/\s]+)\/([^/\s]+)\/pull\/(\d+)/;
-
-function sessionName(text) {
-  const line = text.split("\n")[0].trim();
-  return line.length > 48 ? `${line.slice(0, 47).trimEnd()}…` : line;
-}
-
-// The agent for new sessions, from the codingAgent setting.
-const newSessionAgent = () => defaultAgent(conf().codingAgent);
-// The flags of a quick question: Claude Code's quick model and effort, or opencode's quick model.
-const quickFlagsFor = (id) => {
-  if (id !== "opencode") return quickFlags();
-  const model = conf().opencodeQuickModel || installedAgents().opencodeQuick;
-  return model ? ["--model", `${model}${conf().opencodeQuickEffort ? `#${conf().opencodeQuickEffort}` : ""}`] : [];
-};
-// What goes before the start script: how it hands the first message to the agent, and the agent's first step, such
-// as creating an opencode session with its model, effort and note. The note goes in a file next to the message.
-async function startArgs(agent, { dir, sessionScript, session, model, effort, note }) {
-  let notePath = "";
-  if (note && agent.setup) {
-    notePath = `${dir}/${newId()}.note`;
-    await writeTextFile(notePath, note, null);
-  }
-  const setup = agent.setup ? agent.setup({ script: sessionScript, session, model, effort, notePath }) : "";
-  const vars = [...(agent.promptFlag ? [`PROMPT_FLAG=${agent.promptFlag}`] : []), ...(setup ? [`SETUP=${setup}`] : [])];
-  return vars.length ? ["env", ...vars] : [];
-}
-
-// The conversation of a session in cwd: Claude Code's newest in ~/.claude/projects, or opencode's newest session there.
-async function conversationFor(agentId, cwd) {
-  if (agentId !== "opencode") return latestConversation(cwd);
-  const r = await shellRun('cd "$1" && opencode session list --format json -n 1', [cwd]).catch(() => null);
-  try {
-    return r?.code === 0 ? (JSON.parse(r.stdout)[0]?.id ?? null) : null;
-  } catch {
-    return null;
-  }
-}
-
-// Deletes a conversation, once nothing uses it.
-async function deleteConversation(agentId, cwd, id) {
-  if (!id) return;
-  if (agentId === "opencode") {
-    await shellRun('opencode session delete "$1" >/dev/null 2>&1', [id]).catch(() => null);
-    return;
-  }
-  const dir = `${home()}/.claude/projects/${cwd.replace(/\/+$/, "").replace(/[^A-Za-z0-9]/g, "-")}`;
-  await exec("rm", ["-rf", `${dir}/${id}.jsonl`, `${dir}/${id}`]).catch(() => null);
-  await exec("rmdir", [dir]).catch(() => null);
-}
-
-// Which agents are installed, checked in a login shell, so the PATH is the one the sessions get. For opencode it also
-// picks a small model for quick questions, from the models it lists.
-async function checkAgents() {
-  const found = {};
-  for (const id of AGENT_ORDER)
-    found[id] = (await shellRun(`command -v ${AGENTS[id].bin} >/dev/null 2>&1`, []).catch(() => null))?.code === 0;
-  if (found.opencode) {
-    // The models with their names and effort levels, which opencode calls variants, and its default model.
-    // The model list is long, about 12 KB with each effort's settings, so it goes through a file, not the command output.
-    const listFile = `${appHome()}/data/opencode-models.json`;
-    await shellRun('opencode api GET /api/model > "$1" 2>/dev/null', [listFile]).catch(() => null);
-    const list = await readTextFile(listFile).catch(() => null);
-    const d = await shellRun("opencode api GET /api/model/default 2>/dev/null", []).catch(() => null);
-    let models = [];
-    let fallback = null;
-    try {
-      models = (JSON.parse(list || "{}").data ?? []).map((m) => ({
-        ref: `${m.providerID}/${m.id}`,
-        name: m.name || m.id,
-        efforts: (m.variants ?? []).map((v) => v.id).filter((v) => v && v !== "none"),
-      }));
-    } catch {}
-    try {
-      const m = JSON.parse(d?.stdout || "{}").data;
-      if (m) fallback = { ref: `${m.providerID}/${m.id}`, name: m.name || m.id };
-    } catch {}
-    found.opencodeModels = models;
-    found.opencodeDefault = fallback;
-    found.opencodeQuick = models.find((m) => /haiku|mini|flash|small|lite/i.test(m.name))?.ref ?? null;
-  }
-  setInstalledAgents(found);
-  return found;
-}
-
-async function latestConversation(cwd) {
-  const dir = `${home()}/.claude/projects/${cwd.replace(/[^A-Za-z0-9]/g, "-")}`;
-  const r = await exec("sh", ["-c", 'ls -t "$1"/*.jsonl 2>/dev/null | head -1', "sh", dir]).catch(() => null);
-  const file = r?.code === 0 ? r.stdout.trim() : "";
-  return file ? base(file).replace(/\.jsonl$/, "") : null;
-}
-
-async function firstStartSinceBoot(key) {
-  const r = await exec("sysctl", ["-n", "kern.boottime"]).catch(() => null);
-  const boot = r?.stdout.match(/sec = (\d+)/)?.[1];
-  if (!boot) return false;
-  const seen = shared(key);
-  if (seen === boot) return false;
-  setShared(key, boot);
-  return seen != null;
-}
-
-const settledDays = () => conf().settledDays;
-
-const allSettled = () => shared("sessions.archive") ?? [];
-const expired = (entry) => Date.now() - entry.settledAt >= settledDays() * 24 * 60 * 60 * 1000;
-
-function archived() {
-  return allSettled().filter((entry) => !expired(entry) || entry.kept);
-}
-
-async function cleanUpSettled(entry, force = false) {
-  const cwd = (entry.cwd ?? "").replace(/\/+$/, "");
-  const exists = cwd ? (await exec("test", ["-d", cwd]).catch(() => null))?.code === 0 : false;
-  if (exists) {
-    const dirs = await exec("git", [
-      "-C",
-      cwd,
-      "rev-parse",
-      "--path-format=absolute",
-      "--git-dir",
-      "--git-common-dir",
-    ]).catch(() => null);
-    if (dirs?.code === 0) {
-      const [dir, common] = dirs.stdout.trim().split("\n");
-      if (dir !== common) {
-        if (!force && (await exec("git", ["-C", cwd, "status", "--porcelain"])).stdout.trim())
-          return "uncommitted changes";
-        if (
-          !force &&
-          (await exec("git", ["-C", cwd, "log", "--oneline", "-n", "1", "HEAD", "--not", "--remotes"])).stdout.trim()
-        )
-          return "commits that are not on GitHub";
-        // Worktrunk removes it, as it created it: its pre-remove and post-remove hooks run, --reap stops dev servers and
-        // watchers left in the worktree, and a merged branch is deleted while an unmerged one stays. Without wt, git does it.
-        const repo = common.replace(/\/\.git\/?$/, "");
-        const viaWt = await shellRun('command wt "$@"', [
-          "-C",
-          repo,
-          "remove",
-          cwd,
-          "--foreground",
-          "--reap",
-          "-y",
-          ...(force ? ["--force"] : []),
-        ]).catch(() => null);
-        if (viaWt?.code !== 0) {
-          const removed = await exec("git", [
-            "-C",
-            repo,
-            "worktree",
-            "remove",
-            ...(force ? ["--force", "--force"] : []),
-            cwd,
-          ]);
-          if (removed.code !== 0)
-            return (
-              (removed.stderr || removed.stdout || viaWt?.stderr || "").trim().split("\n")[0] ||
-              "git worktree remove failed"
-            );
-        }
-      }
-    }
-  }
-  if (entry.claude && cwd) {
-    const live = map("sessions.claude");
-    const inUse =
-      spaces().some((sp) => live[sp.id] === entry.claude) ||
-      allSettled().some((other) => other.key !== entry.key && other.claude === entry.claude && !expired(other));
-    if (!inUse) await deleteConversation(entry.agent ?? "claude", cwd, entry.claude);
-  }
-  return null;
-}
-
-async function forgetSettled(entry, force = false) {
-  const kept = await cleanUpSettled(entry, force);
-  if (kept) {
-    setShared(
-      "sessions.archive",
-      allSettled().map((other) => (other.key === entry.key ? { ...other, kept } : other)),
-    );
-    return kept;
-  }
-  setShared(
-    "sessions.archive",
-    allSettled().filter((other) => other.key !== entry.key),
-  );
-  return null;
-}
 
 const PR_QUEUE = `query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) {
   id state isDraft mergeable mergeStateStatus reviewDecision isMergeQueueEnabled isInMergeQueue autoMergeRequest { enabledAt } baseRefName headRefOid
@@ -947,207 +224,46 @@ const PR_QUEUE = `query($owner: String!, $name: String!, $number: Int!) { reposi
   commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
 } } }`;
 
-async function queueState(url, cwd, machine) {
-  const [, owner, name, number] = url.match(PR_LINK) ?? [];
-  const r = await exec(
-    "gh",
-    [
-      "api",
-      "graphql",
-      "-f",
-      `query=${PR_QUEUE}`,
-      "-f",
-      `owner=${owner}`,
-      "-f",
-      `name=${name}`,
-      "-F",
-      `number=${number}`,
-    ],
-    { cwd, on: machine ?? undefined },
-  );
-  if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim());
-  const pr = JSON.parse(r.stdout).data.repository.pullRequest;
-  const base = pr.repository?.defaultBranchRef?.name;
-  return {
-    ...pr,
-    checks: pr.commits.nodes[0]?.commit.statusCheckRollup?.state ?? null,
-    stacked: Boolean(base) && pr.baseRefName !== base,
-    defaultBranch: base,
-  };
+// Updates. The list asks GitHub for the latest release twice a day and saves it in firehouse.latest.
+// firehouse.seenVersion is the installed version once the list has started.
+const UPDATE_CHECK_MS = 12 * 3600000;
+const UPDATE_PROMPT =
+  "Read ~/.config/herdr-app/AGENTS.md, then add this layout from its latest release: https://github.com/frodsan/firehouse/releases/latest";
+
+export function toolPane(kind, s, ps = panes()) {
+  const id = (shared("tools.panes") ?? {})[`${s?.id}|${kind}`];
+
+  return id ? (ps.find((p) => p.pane === id) ?? null) : null;
 }
 
-function autoFixBusy(id) {
-  const config = map("pr.autoFix")[id];
-  if (!config) return false;
-  if (config.paused) return true;
-  const status = map("pr.autoFixStatus")[id];
-  if (status?.state === "needs_you") return true;
-  return Boolean(config.round) && (!status || status.at < config.round.at);
-}
+export function parseSnooze(text) {
+  const value = text.trim().toLowerCase();
+  if (!value) return null;
+  const span = value.match(/^(\d+(?:\.\d+)?)\s*(m|min|mins|minutes?|h|hr|hrs|hours?|d|days?)$/);
+  if (span) {
+    const n = Number(span[1]);
+    const unit = span[2][0];
 
-const mergeWaiting = (id) => map("pr.mergeWhenReady")[id] ?? null;
-
-// The GitHub page of a git remote URL, in https, ssh or git@ form, or null for other hosts.
-function githubUrl(remote) {
-  const m = remote.match(/github\.com[:/]([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/);
-  return m ? `https://github.com/${m[1]}/${m[2]}` : null;
-}
-
-// Reopens the session's closed pull request, from the right-click menu.
-async function reopenNow(entry) {
-  const url = entry.pr?.url;
-  if (!url) return;
-  const r = await exec("gh", ["pr", "reopen", url], { cwd: entry.cwd, on: entry.machine ?? undefined });
-  if (r.code !== 0) throw new Error(((r.stderr || r.stdout) ?? "").trim() || "gh pr reopen failed");
-  const prs = { ...map("sessions.prs") };
-  for (const [key, value] of Object.entries(prs))
-    if (value?.pr?.url === url) prs[key] = { ...value, pr: { ...value.pr, state: "OPEN" } };
-  setShared("sessions.prs", prs);
-}
-
-// Marks the session's draft pull request ready for review, from the right-click menu.
-async function markReadyNow(entry) {
-  const url = entry.pr?.url;
-  if (!url) return;
-  const r = await exec("gh", ["pr", "ready", url], { cwd: entry.cwd, on: entry.machine ?? undefined });
-  if (r.code !== 0) throw new Error(((r.stderr || r.stdout) ?? "").trim() || "gh pr ready failed");
-  const prs = { ...map("sessions.prs") };
-  for (const [key, value] of Object.entries(prs))
-    if (value?.pr?.url === url) prs[key] = { ...value, pr: { ...value.pr, isDraft: false } };
-  setShared("sessions.prs", prs);
-}
-
-async function setAutoMerge(entry, on) {
-  const url = entry.pr?.url;
-  if (!url) return;
-  const gh = (args) => exec("gh", args, { cwd: entry.cwd, on: entry.machine ?? undefined });
-  const waiting = { ...map("pr.mergeWhenReady") };
-  if (!on) {
-    if (waiting[entry.id]) {
-      delete waiting[entry.id];
-      setShared("pr.mergeWhenReady", waiting);
-    }
-    clearQueueSnooze(entry.id);
-    if (entry.pr?.autoMergeRequest) await gh(["pr", "merge", url, "--disable-auto"]);
-  } else {
-    const pr = await queueState(url, entry.cwd, entry.machine);
-    if (pr.stacked)
-      throw new Error(
-        `This PR is stacked on ${pr.baseRefName}. Merge when ready works only for PRs based on ${pr.defaultBranch}. Merge the PR below it first.`,
-      );
-    if (pr.isMergeQueueEnabled) {
-      waiting[entry.id] = { url, cwd: entry.cwd, machine: entry.machine ?? null, state: "waiting", at: Date.now() };
-      setShared("pr.mergeWhenReady", waiting);
-      return;
-    }
-    // No merge queue: Firehouse merges it itself, in your merge hours, instead of GitHub auto-merge at any hour.
-    const method = (
-      (await gh(["repo", "view", "--json", "viewerDefaultMergeMethod", "--jq", ".viewerDefaultMergeMethod"])).stdout ??
-      ""
-    ).trim();
-    waiting[entry.id] = {
-      url,
-      cwd: entry.cwd,
-      machine: entry.machine ?? null,
-      state: "waiting",
-      direct: true,
-      method,
-      at: Date.now(),
-    };
-    setShared("pr.mergeWhenReady", waiting);
-    return;
+    return Date.now() + n * (unit === "m" ? 60000 : unit === "h" ? 3600000 : 86400000);
   }
-  const prs = { ...map("sessions.prs") };
-  for (const [key, value] of Object.entries(prs))
-    if (value?.pr?.url === url)
-      prs[key] = {
-        ...value,
-        pr: { ...value.pr, autoMergeRequest: on ? { enabledAt: new Date().toISOString() } : null },
-      };
-  setShared("sessions.prs", prs);
-}
+  const timed = value.match(/^(?:(tomorrow|tmr|[a-z]{3})[a-z]*\s+)?(\d{1,2})(?:[:h.](\d{2}))?\s*(am|pm)?$/);
+  if (!timed) return null;
+  let hour = Number(timed[2]);
+  const minute = Number(timed[3] ?? 0);
+  if (timed[4] === "pm" && hour < 12) hour += 12;
+  if (timed[4] === "am" && hour === 12) hour = 0;
+  if (hour > 23 || minute > 59) return null;
+  const day = timed[1];
+  if (!day) {
+    const today = dayAt(0, hour, minute);
 
-function request(job) {
-  setShared("sessions.requests", [...(shared("sessions.requests") ?? []), { ...job, at: Date.now() }]);
-  run("sessions.requests");
-}
+    return today > Date.now() ? today : dayAt(1, hour, minute);
+  }
+  if (day === "tomorrow" || day === "tmr") return dayAt(1, hour, minute);
+  const target = WEEKDAYS.indexOf(day);
+  if (target === -1) return null;
 
-async function settleSession(entry) {
-  const agent = agentOf(entry.id);
-  const claude = map("sessions.claude")[entry.id] ?? (await conversationFor(agent.id, entry.cwd));
-  const pr = entry.pr
-    ? {
-        number: entry.pr.number,
-        title: entry.pr.title,
-        state: entry.pr.state,
-        isDraft: entry.pr.isDraft,
-        url: entry.pr.url,
-      }
-    : null;
-  setShared("sessions.archive", [
-    {
-      key: newId(),
-      name: entry.name,
-      folderKey: entry.folderKey,
-      cwd: entry.cwd,
-      branch: entry.branch ?? null,
-      pr,
-      claude,
-      agent: agent.id,
-      section: map("sessions.membership")[entry.id] ?? null,
-      focused: Boolean(map("focus.starred")[entry.id]),
-      settledAt: Date.now(),
-    },
-    ...archived(),
-  ]);
-  run("space.close", { id: entry.id, confirmed: true });
-}
-
-function restoreSession(entry) {
-  setShared(
-    "sessions.archive",
-    allSettled().filter((other) => other.key !== entry.key),
-  );
-  const agent = AGENTS[entry.agent] ?? AGENTS.claude;
-  setShared("sessions.pending", [
-    ...(shared("sessions.pending") ?? []),
-    {
-      name: entry.name,
-      section: entry.section,
-      focus: entry.focused,
-      claude: entry.claude,
-      agent: agent.id,
-      at: Date.now(),
-    },
-  ]);
-  run("space.new", { name: entry.name, folder: entry.cwd, argv: agent.resume(entry.claude) });
-}
-
-function mainCheckoutNote(repo) {
-  return `You are working in the main checkout of ${repo}, which must stay on its default branch (main or master). Do not create, switch or check out branches here: no git checkout, git switch, git worktree or gh pr checkout in this folder. If the work needs a branch, stop and ask the developer to start a new worktree session for it instead.`;
-}
-
-function claudePane(s, ps) {
-  const tabs = new Set((s.tabs ?? []).map((t) => t.id));
-  return ps.find((p) => tabs.has(p.tab) && p.terminal && isAgentPane(p));
-}
-
-function place(s, ps) {
-  const saved = map("sessions.repoOf")[s.id];
-  if (saved) return saved;
-  const tabs = new Set((s.tabs ?? []).map((t) => t.id));
-  return ps.find((p) => tabs.has(p.tab) && p.cwd)?.cwd || s.folder || home();
-}
-
-function age(iso) {
-  const d = (Date.now() - new Date(iso).getTime()) / 1000;
-  return d < 3600
-    ? `${Math.max(1, Math.round(d / 60))}m`
-    : d < 86400
-      ? `${Math.round(d / 3600)}h`
-      : d < 86400 * 60
-        ? `${Math.round(d / 86400)}d`
-        : `${Math.round(d / 86400 / 30)}mo`;
+  return dayAt((target - new Date().getDay() + 7) % 7 || 7, hour, minute);
 }
 
 export function snoozed(id, now = Date.now()) {
@@ -1159,241 +275,8 @@ export function snoozed(id, now = Date.now()) {
   );
 }
 
-// The word before snoozeLabel: "while queued" for the merge queue snooze, "until ..." for the rest.
-const snoozeWord = (id) => (map("focus.untilQueue")[id] ? "while" : "until");
-
-function snoozeLabel(id) {
-  return map("focus.untilReview")[id]
-    ? "reviewed"
-    : map("focus.untilQueue")[id]
-      ? "queued"
-      : map("focus.untilNeeded")[id]
-        ? "you need me"
-        : snoozeHint(map("focus.snoozed")[id]);
-}
-
 export function hidden(id, now = Date.now()) {
   return Boolean(shared("focus.on")) && (!map("focus.starred")[id] || snoozed(id, now));
-}
-
-const pinned = (id) => Boolean(map("focus.pinned")[id]);
-
-function setPinned(id, on) {
-  const all = { ...map("focus.pinned") };
-  if (on) all[id] = true;
-  else delete all[id];
-  setShared("focus.pinned", all);
-}
-
-function workingFor(s) {
-  const since = (s.tabs ?? []).map((tab) => tab.working_since).filter(Boolean);
-  if (!since.length) return "";
-  const minutes = Math.max(1, Math.round((Date.now() - Math.min(...since)) / 60000));
-  return minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
-}
-
-function star(id, on) {
-  const starred = { ...map("focus.starred") };
-  if (on) starred[id] = true;
-  else delete starred[id];
-  setShared("focus.starred", starred);
-  if (!on) snooze(id, null);
-}
-
-const snoozeSession = (id, until) => snooze(id, until);
-function snooze(id, until) {
-  const all = { ...map("focus.snoozed") };
-  const review = { ...map("focus.untilReview") };
-  delete all[id];
-  delete review[id];
-  const needed = { ...map("focus.untilNeeded") };
-  delete needed[id];
-  if (until === "review") review[id] = { baseline: null, at: Date.now() };
-  else if (until === "needed") needed[id] = { baseline: null, at: Date.now() };
-  else if (until) all[id] = until;
-  setShared("focus.snoozed", all);
-  setShared("focus.untilReview", review);
-  setShared("focus.untilNeeded", needed);
-  if (map("focus.untilQueue")[id])
-    setShared(
-      "focus.untilQueue",
-      Object.fromEntries(Object.entries(map("focus.untilQueue")).filter(([key]) => key !== id)),
-    );
-}
-
-// Snoozes a session while its PR is in the merge queue. A time snooze you set stays as it is.
-function queueSnooze(id) {
-  if (snoozed(id)) return;
-  setShared("focus.untilQueue", { ...map("focus.untilQueue"), [id]: true });
-}
-
-function clearQueueSnooze(id) {
-  if (!map("focus.untilQueue")[id]) return;
-  setShared(
-    "focus.untilQueue",
-    Object.fromEntries(Object.entries(map("focus.untilQueue")).filter(([key]) => key !== id)),
-  );
-}
-
-function wakeForYou(id) {
-  if (!snoozed(id)) return;
-  snooze(id, null);
-  const space = spaces().find((sp) => sp.id === id);
-  if (shared("focus.on") && !hidden(id) && !space?.active) playSound("blocked");
-}
-
-function moveTo(id, sectionId) {
-  const membership = { ...map("sessions.membership") };
-  if (sectionId) membership[id] = sectionId;
-  else delete membership[id];
-  setShared("sessions.membership", membership);
-}
-
-async function setSounds(enabled) {
-  const path = `${appHome()}/settings.json`;
-  const text = await readTextFile(path);
-  const settings = text ? JSON.parse(text) : {};
-  if ((settings.sounds?.enabled ?? true) === enabled) return;
-  settings.sounds = { ...settings.sounds, enabled };
-  await writeTextFile(path, `${JSON.stringify(settings, null, 2)}\n`, text);
-}
-
-// "dark", "light", or "system", which removes the key so Herdr follows macOS. Herdr reloads settings.json live.
-async function setAppearance(value) {
-  const path = `${appHome()}/settings.json`;
-  const text = await readTextFile(path);
-  const settings = text ? JSON.parse(text) : {};
-  if (value === "system") delete settings.appearance;
-  else settings.appearance = value;
-  await writeTextFile(path, `${JSON.stringify(settings, null, 2)}\n`, text);
-}
-
-async function syncSounds() {
-  const before = shared("focus.soundsBefore");
-  if (conf().focusMute && shared("focus.on")) {
-    if (before == null) {
-      const text = await readTextFile(`${appHome()}/settings.json`);
-      setShared("focus.soundsBefore", text ? (JSON.parse(text).sounds?.enabled ?? true) : true);
-    }
-    await setSounds(false);
-  } else if (before != null) {
-    await setSounds(before);
-    setShared("focus.soundsBefore", undefined);
-  }
-}
-
-async function setFocus(on) {
-  setShared("focus.on", on);
-  await syncSounds();
-}
-
-function prState(pr) {
-  if (!pr) return null;
-  if (pr.state === "MERGED") return "merged";
-  if (pr.state === "CLOSED") return "closed";
-  return pr.isDraft ? "draft" : "open";
-}
-
-function review(pr, t) {
-  if (!pr || pr.state !== "OPEN" || pr.isDraft) return null;
-  if (pr.reviewDecision === "APPROVED") return ["Approved", t.done];
-  if (pr.reviewDecision === "CHANGES_REQUESTED") return ["Changes requested", t.ansi1];
-  return ["Review", t.dim];
-}
-
-const sidebarHidden = () => {
-  const find = (node, id) => (node?.id === id ? node : (node?.children ?? []).map((c) => find(c, id)).find(Boolean));
-  return Boolean(find(layout(), "sidebar")?.hidden);
-};
-
-const openWelcome = () =>
-  openOverlay({ mod: "sessions", kind: "dialog", width: 620, height: 700, props: { welcome: true } });
-
-// Firehouse version and changelog: the repo's VERSION and CHANGELOG.md, installed into ~/.config/herdr-app/firehouse.
-const FIREHOUSE_DIR = () => `${appHome()}/firehouse`;
-function newerVersion(a, b) {
-  const pa = String(a).split(".").map(Number);
-  const pb = String(b).split(".").map(Number);
-  for (let i = 0; i < 3; i++) if ((pa[i] ?? 0) !== (pb[i] ?? 0)) return (pa[i] ?? 0) > (pb[i] ?? 0);
-  return false;
-}
-async function readFirehouse() {
-  const version = (await readTextFile(`${FIREHOUSE_DIR()}/VERSION`).catch(() => null))?.trim() || null;
-  const changelog = await readTextFile(`${FIREHOUSE_DIR()}/CHANGELOG.md`).catch(() => null);
-  return { version, changelog };
-}
-// since: show the entries newer than this version, or all of them when null.
-// update: a newer release; the dialog then reads that release's changelog and offers to update.
-const openWhatsNew = (since = null, update = null) =>
-  openOverlay({ mod: "sessions", kind: "dialog", width: 560, height: 520, props: { whatsNew: { since, update } } });
-
-// Updates. The list asks GitHub for the latest release twice a day and saves it in firehouse.latest.
-// firehouse.seenVersion is the installed version once the list has started.
-const UPDATE_CHECK_MS = 12 * 3600000;
-const UPDATE_PROMPT =
-  "Read ~/.config/herdr-app/AGENTS.md, then add this layout from its latest release: https://github.com/frodsan/firehouse/releases/latest";
-function updateVersion() {
-  const latest = shared("firehouse.latest")?.version;
-  const installed = shared("firehouse.seenVersion");
-  return latest && installed && newerVersion(latest, installed) ? latest : null;
-}
-// The gear shows a dot until the person updates or skips this version.
-const updateDot = () => Boolean(updateVersion()) && shared("firehouse.updateSkipped") !== updateVersion();
-// The latest release's version, or null when GitHub can't be reached. gh, when logged in, has a far higher
-// rate limit than curl without a login, which allows 60 requests an hour for each IP address.
-async function checkUpdate() {
-  const viaGh = await exec("gh", ["api", "repos/frodsan/firehouse/releases/latest", "-q", ".tag_name"]).catch(
-    () => null,
-  );
-  let tag = viaGh?.code === 0 ? viaGh.stdout.trim() : "";
-  if (!tag) {
-    const r = await exec("curl", [
-      "-fsSL",
-      "-H",
-      "Accept: application/vnd.github+json",
-      "https://api.github.com/repos/frodsan/firehouse/releases/latest",
-    ]).catch(() => null);
-    if (r?.code !== 0) return null;
-    try {
-      tag = String(JSON.parse(r.stdout).tag_name ?? "");
-    } catch {
-      return null;
-    }
-  }
-  const version = tag.replace(/^v/, "") || null;
-  if (version) setShared("firehouse.latest", { version, at: Date.now() });
-  return version;
-}
-
-// Saves the installed VERSION in firehouse.seenVersion. When it went up, show(since) runs: at start it opens What's new,
-// later checks pass nothing, so the dialog never opens at a random moment. Settings still link to What's new.
-// It runs at start and before each update check, because an update that changes no mod file does not reload the mod.
-async function syncInstalledVersion(show = () => {}) {
-  const { version } = await readFirehouse();
-  if (!version) return;
-  const seen = shared("firehouse.seenVersion");
-  if (seen === version) return;
-  setShared("firehouse.seenVersion", version);
-  if (seen && newerVersion(version, seen)) show(seen);
-}
-// The git repo that holds the Firehouse layout, through its link, or the Herdr folder itself.
-async function configFolder() {
-  const r = await exec("sh", [
-    "-c",
-    'cd "$(dirname "$(readlink -f "$1")")" 2>/dev/null && git rev-parse --show-toplevel',
-    "sh",
-    `${appHome()}/layouts/Firehouse.json`,
-  ]).catch(() => null);
-  return r?.code === 0 && r.stdout.trim() ? r.stdout.trim() : appHome();
-}
-// Starts Claude with the install prompt, which updates an existing install.
-async function startUpdate() {
-  run("space.new", {
-    name: "Update Firehouse",
-    folder: await configFolder(),
-    argv: [AGENTS[newSessionAgent()].bin],
-    task: UPDATE_PROMPT,
-  });
 }
 
 export default class Sessions extends View {
@@ -1407,10 +290,12 @@ export default class Sessions extends View {
     }
     if (props()?.pr) {
       this.panel = new PullRequestPanel();
+
       return this.panel.init(_props, cx);
     }
     if (props()?.header) {
       cx.timer.every(2000, (cx) => cx.notify());
+
       return this.readCommands(cx, sidebarHidden);
     }
     if (props()?.composer) return this.initComposer(cx);
@@ -1438,6 +323,7 @@ export default class Sessions extends View {
           this.repoUrl = r?.code === 0 ? githubUrl(r.stdout.trim()) : null;
           cx.notify();
         });
+
       return;
     }
     this.git = {};
@@ -1632,6 +518,7 @@ export default class Sessions extends View {
       const top = await exec("git", ["rev-parse", "--show-toplevel"], { cwd, on });
       if (top.code !== 0) {
         this.git[key] = null;
+
         return;
       }
       const common = await exec("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd, on });
@@ -1662,6 +549,7 @@ export default class Sessions extends View {
     const r = await exec("git", ["remote", "get-url", "origin"], { cwd: g.root, on: g.on }).catch(() => null);
     const m = r?.code === 0 ? r.stdout.trim().match(/github\.com[:/]([^/]+)\/(.+?)(\.git)?$/) : null;
     this.remotes[key] = m ? { owner: m[1], name: m[2] } : null;
+
     return this.remotes[key];
   }
 
@@ -1737,6 +625,7 @@ export default class Sessions extends View {
     const pr = g?.branch ? (map("sessions.prs")[this.prKey(g)]?.pr ?? null) : null;
     const folder = g ? g.root : place(s, ps);
     const name = pr?.title ?? (s.named ? s.name : g?.linked && g.branch ? g.branch : s.name);
+
     return { s, g, pr, folder, folderKey: JSON.stringify([s.machine ?? null, folder]), name };
   }
 
@@ -1758,6 +647,7 @@ export default class Sessions extends View {
 
   folderSessions(folderKey) {
     const ps = panes();
+
     return spaces().filter((sp) => !isSideSpace(sp) && this.info(sp, ps).folderKey === folderKey);
   }
 
@@ -1801,6 +691,7 @@ export default class Sessions extends View {
           level: "warning",
           timeout: 8000,
         });
+
       return cx.notify();
     }
     const entries = job.keptAll
@@ -1855,6 +746,7 @@ export default class Sessions extends View {
     if (elsewhere) {
       if (this.activeView() !== "work") this.showView("work");
       if (!shared("focus.on")) await setFocus(true);
+
       return;
     }
     await setFocus(!shared("focus.on"));
@@ -1886,6 +778,7 @@ export default class Sessions extends View {
 
   activeView() {
     const find = (node, id) => (node?.id === id ? node : (node?.children ?? []).map((c) => find(c, id)).find(Boolean));
+
     return find(layout(), "views")?.active ?? "work";
   }
 
@@ -1961,6 +854,7 @@ export default class Sessions extends View {
     if (command === "github" && this.activeView() === "reviews-view") {
       const url = shared("reviews.selected");
       if (url) exec("open", [url]);
+
       return;
     }
     if (command === "requests") return this.runRequests(cx);
@@ -1980,6 +874,7 @@ export default class Sessions extends View {
           setShared("pr.autoFixStatus", status);
         }
       }
+
       return this.runAutoFix(cx, space.id);
     }
     if (command === "spinoff") return this.runSpinoffs(cx);
@@ -1993,6 +888,7 @@ export default class Sessions extends View {
       if (!job?.entry || Date.now() - job.at > 10 * 60000) return;
       const e = job.entry;
       run("space.close", { id: e.id, confirmed: true });
+
       return cx.spawn(async (cx) => {
         // Remove means remove: the worktree goes even with uncommitted changes, and so does the conversation, once the
         // space is gone. The branch stays, with every commit.
@@ -2018,6 +914,7 @@ export default class Sessions extends View {
           await setFocus(false);
           cx.notify();
         });
+
       return;
     }
     if (command === "reviews") return this.toggleReviews();
@@ -2045,6 +942,7 @@ export default class Sessions extends View {
         run("space.select", { id: target.id });
         this.openClaude(target, cx);
       }
+
       return;
     }
     if (!s) return;
@@ -2081,6 +979,7 @@ export default class Sessions extends View {
               body: `${folder.replace(home(), "~")} is not in a git repository. Open Changes from a session in a repo.`,
               level: "info",
             });
+
             return;
           }
           const found = await exec(shell?.stdout.trim() || "/bin/zsh", ["-ilc", "command -v lazygit"], { on }).catch(
@@ -2092,6 +991,7 @@ export default class Sessions extends View {
               body: "Changes opens lazygit. Install it with brew install lazygit.",
               level: "info",
             });
+
             return;
           }
         }
@@ -2428,6 +1328,7 @@ export default class Sessions extends View {
   kickAutoFix(cx) {
     const idle = (id) => {
       const s = spaces().find((sp) => sp.id === id);
+
       return s && s.status !== "working" && s.status !== "blocked";
     };
     const id = Object.entries(map("pr.autoFix")).find(([id, c]) => c.kick && idle(id))?.[0];
@@ -2439,6 +1340,7 @@ export default class Sessions extends View {
     if (!Object.keys(enabled).length) return;
     if (this.fixing) {
       if (now) this.fixNow = now;
+
       return;
     }
     this.fixing = true;
@@ -2600,6 +1502,7 @@ export default class Sessions extends View {
     const fresh = config.round && Date.now() - config.round.at < 3 * 60 * 60000;
     if (fresh && (s.status === "working" || Date.now() - config.round.at < 15000) && !status)
       return { color: t.working, tip: `Auto-fix is fixing ${config.round.kinds.join(", ")}` };
+
     return {
       color: t.dim,
       tip: status?.reason
@@ -2645,6 +1548,7 @@ export default class Sessions extends View {
     const n = due.length;
     if (!dirty.length) {
       setShared("sessions.removing", { all: true, force: true });
+
       return confirmRemove(
         `Remove ${n} settled ${n === 1 ? "session" : "sessions"}?`,
         `Herdr deletes ${n === 1 ? "its worktree and conversation" : "their worktrees and conversations"} now. The branches stay, unless merged.`,
@@ -2700,6 +1604,7 @@ export default class Sessions extends View {
         .slice(0, 3)
         .map((d) => `“${d.name}”`)
         .join(", ") + (dirty.length > 3 ? ` and ${dirty.length - 3} more` : "");
+
     return v_flex()
       .id("clean-up")
       .size_full()
@@ -2752,6 +1657,7 @@ export default class Sessions extends View {
     const claude = claudePane(space, ps);
     if (claude) {
       hc(["send", claude.terminal, message]);
+
       return;
     }
     const id = map("sessions.claude")[space.id];
@@ -2910,6 +1816,7 @@ export default class Sessions extends View {
     if (existing) {
       run("space.select", { id: existing.id });
       this.openNewClaude(existing);
+
       return;
     }
     setShared("sessions.pending", [
@@ -2925,6 +1832,7 @@ export default class Sessions extends View {
     if (open) {
       run("tab.select", { id: open.tab });
       run("pane.focus", { pane: open.pane });
+
       return;
     }
     const { [s.id]: _, ...pins } = map("sessions.claude");
@@ -2955,6 +1863,7 @@ export default class Sessions extends View {
     if (existing) {
       run("tab.select", { id: existing.tab });
       run("pane.focus", { pane: existing.pane });
+
       return;
     }
     const cwd = place(s, ps);
@@ -3043,6 +1952,7 @@ export default class Sessions extends View {
           ...map("sessions.whereFile"),
           [space.id]: { file: p.where, machine: space.machine ?? null, at: Date.now() },
         });
+
       return false;
     });
     if (left.length !== pending.length) setShared("sessions.pending", left);
@@ -3200,6 +2110,7 @@ export default class Sessions extends View {
   dot(status, t) {
     const color =
       status === "working" ? t.working : status === "blocked" ? t.blocked : status === "done" ? t.done : t.idle;
+
     return div()
       .size(7)
       .flex_none()
@@ -3234,6 +2145,7 @@ export default class Sessions extends View {
           )
           .map((el) => {
             const markers = this.autoMarkers(s, pr, t);
+
             return markers
               ? el.child(h_flex().flex_none().gap(4).items_center().child(div().child("·")).child(markers))
               : el;
@@ -3250,6 +2162,7 @@ export default class Sessions extends View {
                 : "",
           );
     const dragging = this.pressed?.id === s.id;
+
     return h_flex()
       .id(`session-${s.id}`)
       .relative()
@@ -3363,6 +2276,7 @@ export default class Sessions extends View {
     const needsYou = rows.filter((r) => r.s.status === "blocked" || r.s.status === "done").length;
     const target = this.pressed && this.pressed.folderKey === folderKey && this.over === section.id;
     if (this.editing?.kind === "rename" && this.editing.id === section.id) return this.editor(t);
+
     return h_flex()
       .id(`section-${section.id}`)
       .mt(8)
@@ -3513,6 +2427,7 @@ export default class Sessions extends View {
         ),
         (el) => {
           const main = this.mains[folderKey];
+
           return el.child(
             h_flex()
               .id(`folder-branch-${folderKey}`)
@@ -3615,11 +2530,13 @@ export default class Sessions extends View {
           );
     if (collapsed || removable) return [withRemove];
     const shownSections = sections.filter((section) => !focus || rows.some((r) => membership[r.s.id] === section.id));
+
     return [
       withRemove,
       ...loose.map((r) => this.row(r, t)),
       ...shownSections.flatMap((section) => {
         const inside = rows.filter((r) => membership[r.s.id] === section.id);
+
         return [
           this.sectionHeader(section, inside, folderKey, t),
           ...(section.collapsed
@@ -3786,6 +2703,7 @@ export default class Sessions extends View {
           run("sessions.new-session"),
         ),
       );
+
     return v_flex()
       .size_full()
       .min_h(0)
@@ -3840,6 +2758,7 @@ export default class Sessions extends View {
           }),
         )
         .child(svg(ICON(icon)).size(14));
+
     return h_flex()
       .w_full()
       .h(34)
@@ -3903,6 +2822,7 @@ export default class Sessions extends View {
             const open = this.activeView() === ext.view;
             const count = Number(shared(ext.badge ?? "") ?? 0) || 0;
             const key = ext.key ? ` (${ext.key})` : "";
+
             return div()
               .id(`ext-${ext.id}`)
               .relative()
@@ -3968,6 +2888,7 @@ export default class Sessions extends View {
       .child(div().size(7).flex_none().rounded(4).bg(t.working).loop("opacity", { from: 0.35, to: 1, period: 1200 }))
       .child(div().flex_1().font_medium().child(`Working · ${rows.length}`));
     if (!open) return [head];
+
     return [
       head,
       ...rows.map((r) =>
@@ -4043,6 +2964,7 @@ export default class Sessions extends View {
                     ? `Merge when ready: Herdr adds it to the merge queue once it is approved, green and auto-fix is done, from ${mergeHoursLabel()}`
                     : "Auto-merge is on: GitHub merges this PR when it is ready",
             ];
+
     return h_flex()
       .flex_none()
       .gap(4)
@@ -4100,6 +3022,7 @@ export default class Sessions extends View {
       .child(svg(ICON("clock")).size(12).flex_none())
       .child(div().flex_1().font_medium().child(`Snoozed · ${sleeping.length}`));
     if (!open) return [head];
+
     return [
       head,
       ...sleeping.map((r) =>
@@ -4135,6 +3058,7 @@ export default class Sessions extends View {
           )
           .map((el) => {
             const markers = this.autoMarkers(r.s, r.pr, t);
+
             return markers ? el.child(markers) : el;
           })
           .child(
@@ -4169,6 +3093,7 @@ export default class Sessions extends View {
     const when = (at) => {
       const d = new Date(at);
       const time = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+
       return d.toDateString() === new Date().toDateString()
         ? time
         : `${d.toLocaleDateString([], { weekday: "short" })} ${time}`;
@@ -4202,6 +3127,7 @@ export default class Sessions extends View {
         if (!due || !open) return el;
         // Looking for uncommitted changes can take a few seconds, so the button shows a spinner meanwhile.
         const checking = Boolean(this.checkingCleanUp);
+
         return el.child(
           h_flex()
             .id("archive-clean-up")
@@ -4238,6 +3164,7 @@ export default class Sessions extends View {
         );
       });
     if (!open) return [head];
+
     return [
       head,
       ...entries.map((entry) =>
@@ -4377,6 +3304,7 @@ export default class Sessions extends View {
         if (!r || r.start !== r.end || v[r.start - 1] !== "\n") return false;
         this.message.set_selected_range({ start: r.start - 1, end: r.start });
         this.message.replace("");
+
         return true;
       };
       if (!dropNewline())
@@ -4411,6 +3339,7 @@ export default class Sessions extends View {
     if (open) {
       this.showView("work");
       run("space.select", { id: open.s.id });
+
       return this.openClaude(open.s, cx);
     }
     const folders = [...new Set([...rows.map((r) => r.folderKey), ...(shared("sessions.folders") ?? [])])].filter(
@@ -4630,6 +3559,7 @@ export default class Sessions extends View {
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
         .on_click(action)
         .child(svg(icon).size(15));
+
     return h_flex()
       .size_full()
       .bg(t.chrome)
@@ -4732,6 +3662,7 @@ export default class Sessions extends View {
       agent.id === "claude"
         ? [modelLabel, effortLabel, labelOf(MODES, c.mode)].join(" · ")
         : [ocModelLabel, ocEffortLabel, labelOf(MODES, c.mode)].join(" · ");
+
     return v_flex()
       .id("composer")
       .size_full()
@@ -5188,6 +4119,7 @@ export default class Sessions extends View {
     const missing = update
       ? "Could not read the changelog of this release from GitHub."
       : "No changelog found. Copy CHANGELOG.md from the Firehouse repo into ~/.config/herdr-app/firehouse.";
+
     return v_flex()
       .id("sessions-whats-new")
       .size_full()
@@ -5323,6 +4255,7 @@ export default class Sessions extends View {
         .text_size(12.5)
         .child(div().flex_1().min_w(0).truncate().child(label))
         .child(chip(keyLabel(action) ?? fallback ?? "no key"));
+
     return v_flex()
       .id("sessions-welcome")
       .size_full()
@@ -5402,6 +4335,7 @@ export default class Sessions extends View {
                             ["system", "Match system"],
                           ].map(([value, label]) => {
                             const on = this.appearance === value;
+
                             return div()
                               .id(`welcome-appearance-${value}`)
                               .px(10)
@@ -5432,6 +4366,7 @@ export default class Sessions extends View {
                       : have.length
                         ? `${have.map((id) => AGENTS[id].name).join(" and ")} ${have.length === 1 ? "is" : "are"} installed. New sessions start ${AGENTS[defaultAgent(conf().codingAgent)].name}. Pick another in Firehouse settings.`
                         : `Install one: ${AGENT_ORDER.map((id) => `${AGENTS[id].name} with ${AGENTS[id].install}`).join(", or ")}.`;
+
                     return check(a ? have.length > 0 : null, "Coding agent", hint);
                   })(),
                   ...WELCOME_TOOLS.map(([name, , what, install]) =>
@@ -5571,6 +4506,7 @@ export default class Sessions extends View {
             ),
           );
       const custom = this.snoozeInput ? parseSnooze(this.snoozeInput.value()) : null;
+
       return v_flex()
         .id("sessions-snooze")
         .w_full()
@@ -5682,6 +4618,7 @@ export default class Sessions extends View {
         ? p.menu.entry.pr?.baseRefName || this.defaultBranch || null
         : null;
     const noAutoSettle = Boolean(map("sessions.noAutoSettle")[id]);
+
     return v_flex()
       .id("sessions-menu")
       .w_full()
@@ -5836,6 +4773,7 @@ export default class Sessions extends View {
             const worktree = Boolean(e?.top && e?.root) && e.top.replace(/\/+$/, "") !== e.root.replace(/\/+$/, "");
             if (worktree) {
               request({ kind: "remove-ask", entry: e });
+
               return;
             }
             confirmRemove(
@@ -5849,4 +4787,1260 @@ export default class Sessions extends View {
         ),
       );
   }
+}
+
+function ICON(name) {
+  return `mods/sessions/assets/${name}.svg`;
+}
+
+function CHATS_DIR() {
+  return `${appHome()}/data/chats`;
+}
+
+function CHATS_CWD() {
+  return `${CHATS_DIR()}/workspace`;
+}
+
+function isChatSpace(s) {
+  return s.folder === CHATS_CWD() || Object.values(map("chats.space")).includes(s.id);
+}
+
+// Chats and older Firehouse spaces run in folders under data/. They are not repos, so session lists skip them.
+function isSideSpace(s) {
+  return isChatSpace(s) || String(s.folder ?? "").startsWith(`${appHome()}/data/`);
+}
+
+// The pull requests the Reviews list counts as waiting: not drafts, unless assigned to you, not reviewed, not snoozed,
+// and not one assigned to you that you approved.
+// The header dot and tooltip use it.
+function reviewsWaiting() {
+  const settled = map("reviews.settled");
+  const snoozed = map("reviews.snoozed");
+  // Pull requests you only commented on count once someone replied, as in the Reviews list.
+  const commented = Object.values(settled).filter((e) => e.reason === "commented" && (e.replied || e.again)).length;
+
+  return (
+    commented +
+    (shared("reviews.list")?.items ?? []).filter(
+      (pr) =>
+        (!pr.isDraft || pr.assigned) &&
+        !(pr.assigned && pr.reviews?.some((v) => v.author === shared("reviews.list")?.me && v.state === "APPROVED")) &&
+        !settled[pr.url] &&
+        !(
+          (snoozed[pr.url]?.until ?? 0) > Date.now() &&
+          (!snoozed[pr.url]?.head || snoozed[pr.url].head === pr.headRefOid)
+        ),
+    ).length
+  );
+}
+function snoozeStore(menu, until) {
+  const all = { ...map(menu.store) };
+  delete all[menu.id];
+  if (until) all[menu.id] = { ...menu.extra, until };
+  setShared(menu.store, all);
+}
+
+function prInterval() {
+  const rate = shared("github.rateLimit");
+  if (!rate || Date.parse(rate.resetAt) < Date.now()) return PR_FRESH_MS;
+
+  return rate.remaining < 100 ? 120000 : rate.remaining < 500 ? 30000 : PR_FRESH_MS;
+}
+// What auto-fix decided for a session on its last pass, so the panel and the sidebar can say why it waits.
+// pr.autoFixWhy: { [space id]: { state: "watching" | "waiting" | "fixing", text, at } }.
+// pr.autoFixRounds: { [space id]: the last 5 rounds, newest first: { at, what, result?, done? } }.
+function setFixWhy(id, state, text) {
+  const all = { ...shared("pr.autoFixWhy") };
+  if (all[id]?.state === state && all[id]?.text === text) {
+    all[id] = { ...all[id], at: Date.now() };
+  } else all[id] = { state, text, at: Date.now() };
+  setShared("pr.autoFixWhy", all);
+}
+function addFixRound(id, what) {
+  const all = { ...shared("pr.autoFixRounds") };
+  all[id] = [{ at: Date.now(), what }, ...(all[id] ?? [])].slice(0, 5);
+  setShared("pr.autoFixRounds", all);
+}
+function endFixRound(id, result, needsYou) {
+  const all = { ...shared("pr.autoFixRounds") };
+  const [last, ...rest] = all[id] ?? [];
+  if (!last || last.done) return;
+  all[id] = [{ ...last, result, done: Date.now(), needsYou: Boolean(needsYou) }, ...rest];
+  setShared("pr.autoFixRounds", all);
+}
+
+function failedCheck(e) {
+  if (e.__typename === "StatusContext") return !["SUCCESS", "PENDING", "EXPECTED"].includes(e.state);
+
+  return e.status === "COMPLETED" && !["SUCCESS", "NEUTRAL", "SKIPPED", "CANCELLED", "STALE"].includes(e.conclusion);
+}
+
+function isReviewBot(author) {
+  return author?.__typename === "Bot";
+}
+
+function AUTOFIX_DIR() {
+  return `${appHome()}/data/autofix`;
+}
+async function requiredChecks(repo, base, cwd, on) {
+  const key = `${repo}@${base}`;
+  const cached = requiredCache[key];
+  if (cached && Date.now() - cached.at < 6 * 60 * 60000) return cached.names;
+  const r = await exec("gh", ["api", `repos/${repo}/rules/branches/${encodeURIComponent(base)}`], { cwd, on }).catch(
+    () => null,
+  );
+  const names =
+    r?.code === 0
+      ? JSON.parse(r.stdout)
+          .filter((x) => x.type === "required_status_checks")
+          .flatMap((x) => (x.parameters?.required_status_checks ?? []).map((c) => c.context))
+      : [];
+  requiredCache[key] = { names: [...new Set(names)], at: Date.now() };
+
+  return requiredCache[key].names;
+}
+
+async function autoFixState(cwd, on) {
+  const r = await exec(
+    "gh",
+    ["pr", "view", "--json", "number,url,state,isDraft,headRefOid,baseRefName,mergeable,statusCheckRollup"],
+    { cwd, on },
+  );
+  // No pull request yet is not an error: auto-fix can be on and wait for one.
+  if (r.code !== 0) return /no pull requests found/i.test(r.stderr ?? "") ? { state: "NONE" } : null;
+  const view = JSON.parse(r.stdout);
+  const latest = new Map();
+  for (const e of view.statusCheckRollup ?? []) {
+    const key = e.__typename === "StatusContext" ? `status:${e.context}` : `${e.workflowName ?? ""}:${e.name}`;
+    const current = latest.get(key);
+    if (!current || (e.startedAt ?? "") >= (current.startedAt ?? "")) latest.set(key, e);
+  }
+  const [, owner, name, number] = view.url.match(/github\.com\/([^/]+)\/([^/]+)\/pull\/(\d+)/) ?? [];
+  const required = await requiredChecks(`${owner}/${name}`, view.baseRefName, cwd, on);
+  const failedEntries = [...latest.entries()].filter(([, e]) => failedCheck(e));
+  const requiredFailing = failedEntries
+    .filter(([, e]) => required.includes(e.name ?? e.context))
+    .map(([, e]) => e.name ?? e.context);
+  const counted = required.length && !requiredFailing.length ? [] : failedEntries;
+  const failing = counted.map(([key, e]) => ({
+    key: `${view.headRefOid}:${key}`,
+    line: `- ${e.workflowName ? `${e.workflowName} / ` : ""}${e.name ?? e.context}${required.includes(e.name ?? e.context) ? " (required)" : ""}${(e.detailsUrl ?? e.targetUrl) ? ` (${e.detailsUrl ?? e.targetUrl})` : ""}`,
+  }));
+  const requiredPending = required.length
+    ? [...latest.values()].some(
+        (e) =>
+          required.includes(e.name ?? e.context) &&
+          (e.__typename === "StatusContext"
+            ? e.state === "PENDING" || e.state === "EXPECTED"
+            : e.status !== "COMPLETED"),
+      )
+    : null;
+  const pending = [...latest.values()].some((e) =>
+    e.__typename === "StatusContext" ? e.state === "PENDING" || e.state === "EXPECTED" : e.status !== "COMPLETED",
+  );
+  let threads = [];
+  let unresolved = null;
+  let disliked = [];
+  const g = await exec(
+    "gh",
+    [
+      "api",
+      "graphql",
+      "-f",
+      `query=${THREADS}`,
+      "-f",
+      `owner=${owner}`,
+      "-f",
+      `name=${name}`,
+      "-F",
+      `number=${number}`,
+    ],
+    { cwd, on },
+  ).catch(() => null);
+  if (g?.code === 0) {
+    const data = JSON.parse(g.stdout).data;
+    const me = data.viewer.login;
+    unresolved = data.repository.pullRequest.reviewThreads.nodes.filter((thread) => !thread.isResolved).length;
+    disliked = data.repository.pullRequest.reviewThreads.nodes.flatMap((thread) =>
+      thread.comments.nodes
+        .filter((c) => c.author?.login === me && AGENT_REPLY.test(c.body ?? ""))
+        .flatMap((c) =>
+          (c.reactions?.nodes ?? [])
+            .filter((x) => x.content === "THUMBS_DOWN" && x.user?.login && x.user.login !== me)
+            .map((x) => ({ key: `dislike:${c.id}:${x.user.login}`, by: x.user.login, url: c.url })),
+        ),
+    );
+    threads = data.repository.pullRequest.reviewThreads.nodes.flatMap((thread) => {
+      const all = thread.comments.nodes;
+      const first = all[0];
+      if (thread.isResolved || !first) return [];
+      const login = first.author?.login ?? "ghost";
+      const origin =
+        login === me
+          ? "author"
+          : isReviewBot(first.author)
+            ? "bot"
+            : MEMBER.includes(first.authorAssociation)
+              ? "human"
+              : null;
+      if (!origin) return [];
+      const reactions = (first.reactions?.nodes ?? []).filter((x) => x.user?.login === me).map((x) => x.content);
+      if (reactions.includes("THUMBS_DOWN") || reactions.includes("CONFUSED")) return [];
+      const reply =
+        all
+          .slice(1)
+          .reverse()
+          .find((c) => c.author?.login === me && !AGENT_REPLY.test(c.body ?? "")) ?? null;
+      const last = all[all.length - 1];
+      if (origin !== "author" && last.author?.login === me && (!reply || last.id !== reply.id)) return [];
+      const signal =
+        origin === "author"
+          ? "the author's own comment"
+          : reply
+            ? `the author's reply: ${reply.body.replace(/\s+/g, " ").slice(0, 300)}`
+            : reactions.includes("THUMBS_UP")
+              ? "the author's 👍"
+              : null;
+
+      return [
+        {
+          key: `${thread.id}:${last.id}`,
+          thread: thread.id,
+          comment: first.id,
+          origin,
+          author: login,
+          path: thread.path,
+          line: thread.line,
+          body: first.body,
+          url: first.url,
+          signal,
+        },
+      ];
+    });
+    for (const review of data.repository.pullRequest.reviews?.nodes ?? []) {
+      const login = review.author?.login ?? "ghost";
+      const body = (review.body ?? "").replace(/\n-{3,}\n_Was this review helpful[\s\S]*$/, "").trim();
+      if (!body || login === me || review.state === "APPROVED" || review.state === "DISMISSED") continue;
+      const origin = isReviewBot(review.author) ? "bot" : MEMBER.includes(review.authorAssociation) ? "human" : null;
+      if (!origin) continue;
+      if (origin === "bot" && !/\*\*(🔴|🟡|💬|🟣)/u.test(body)) continue;
+      const reactions = (review.reactions?.nodes ?? []).filter((x) => x.user?.login === me).map((x) => x.content);
+      if (reactions.length) continue;
+      threads.push({
+        key: `review:${review.id}`,
+        review: review.id,
+        origin,
+        author: login,
+        body,
+        url: review.url,
+        signal: null,
+      });
+    }
+  }
+  const conflict = view.mergeable === "CONFLICTING";
+  const readyForReview =
+    view.isDraft &&
+    !conflict &&
+    !failing.length &&
+    !(requiredPending ?? pending) &&
+    latest.size > 0 &&
+    unresolved === 0;
+
+  return { ...view, failing, requiredFailing, threads, disliked, conflict, readyForReview, pending };
+}
+
+function autoFixPrompt(state, parts) {
+  const out = [`/firehouse-pr-autofix Auto-fix round for PR #${state.number} (${state.url}).`];
+  if (parts.conflict) out.push(`Merge conflicts with ${state.baseRefName}.`);
+  if (parts.checks.length)
+    out.push(
+      [
+        `Failing checks on ${state.headRefOid.slice(0, 8)}:`,
+        ...parts.checks.map((c) => c.line),
+        ...(state.requiredFailing?.length
+          ? [
+              `Required checks that fail: ${state.requiredFailing.join(", ")}. Fix only what makes these fail. Checks that are not required may fail on their own; leave them alone.`,
+            ]
+          : []),
+      ].join("\n"),
+    );
+  if (parts.threads.length)
+    out.push(
+      [
+        `Review comments (${parts.threads.length}):`,
+        ...parts.threads.flatMap((t) => [
+          t.review
+            ? `- [${t.origin}] review summary by @${t.author} — ${t.url} (review ${t.review})`
+            : `- [${t.origin}] @${t.author}${t.path ? ` on ${t.path}${t.line ? `:${t.line}` : ""}` : ""} — ${t.url} (thread ${t.thread}, first comment ${t.comment})${t.signal ? ` — ${t.signal}` : ""}`,
+          ...t.body
+            .slice(0, 1200)
+            .split("\n")
+            .map((l) => `  > ${l}`),
+        ]),
+      ].join("\n"),
+    );
+
+  return out.join("\n\n");
+}
+
+function setAutoFix(id, on) {
+  const all = { ...map("pr.autoFix") };
+  // kick: run the first round as soon as Claude is idle, even while you look at the session.
+  if (on) all[id] = { handled: [], rounds: 0, kick: true };
+  else delete all[id];
+  setShared("pr.autoFix", all);
+  const status = { ...map("pr.autoFixStatus") };
+  delete status[id];
+  setShared("pr.autoFixStatus", status);
+}
+function inLayout(id) {
+  const find = (node) => (node?.id === id ? node : (node?.children ?? []).map(find).find(Boolean));
+
+  return Boolean(find(layout()));
+}
+function sidebarList() {
+  const find = (node, id) => (node?.id === id ? node : (node?.children ?? []).map((c) => find(c, id)).find(Boolean));
+
+  return find(layout(), "sidebar-lists")?.active ?? "sessions";
+}
+function listVisible() {
+  const find = (node, id) => (node?.id === id ? node : (node?.children ?? []).map((c) => find(c, id)).find(Boolean));
+  const lists = find(layout(), "sidebar-lists");
+
+  return !lists || lists.type !== "stack" || (lists.active ?? "sessions") === "sessions";
+}
+
+function extensions() {
+  return [...(shared("sidebar.extensions") ?? [])].sort((a, b) => (a.order ?? 50) - (b.order ?? 50));
+}
+async function loadExtensions() {
+  const r = await exec("sh", [
+    "-c",
+    'for f in "$1"/mods/*/sidebar.json; do [ -f "$f" ] && { printf "%s\\n" "$f"; cat "$f"; printf "\\n\\036\\n"; }; done',
+    "sh",
+    appHome(),
+  ]).catch(() => null);
+  const list = [];
+  for (const chunk of (r?.stdout ?? "").split("\u001e")) {
+    const text = chunk.trim();
+    if (!text) continue;
+    const newline = text.indexOf("\n");
+    try {
+      list.push(JSON.parse(text.slice(newline + 1)));
+    } catch {}
+  }
+  if (JSON.stringify(list) !== JSON.stringify(shared("sidebar.extensions") ?? []))
+    setShared("sidebar.extensions", list);
+}
+
+function autoNotify(n) {
+  return conf().autoToasts ? notify(n) : null;
+}
+
+// Herdr's confirm dialog has a fixed height, so it grows with its text: 180px holds 3 lines of about 52 characters.
+function confirmHeight(detail) {
+  return (
+    114 +
+    22 *
+      Math.max(
+        3,
+        String(detail ?? "")
+          .split("\n")
+          .reduce((n, line) => n + Math.max(1, Math.ceil(line.length / 52)), 0),
+      )
+  );
+}
+
+function confirmRemove(title, detail, name, args = {}) {
+  return openOverlay({
+    mod: "confirm",
+    kind: "dialog",
+    width: 420,
+    height: confirmHeight(detail),
+    props: { title, detail, command: { name, args } },
+  });
+}
+
+function dayAt(days, hour, minute = 0) {
+  const d = new Date();
+
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate() + days, hour, minute).getTime();
+}
+
+function snoozeHint(until) {
+  const d = new Date(until);
+  const time = `${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")}`;
+  const days = Math.round(
+    (new Date(d.getFullYear(), d.getMonth(), d.getDate()) - new Date(new Date().toDateString())) / 86400000,
+  );
+  if (days === 0) return time;
+  if (days === 1) return `tomorrow ${time}`;
+
+  return `${DAY_NAMES[d.getDay()].slice(0, 3)} ${time}`;
+}
+
+function base(path) {
+  return (path ?? "").replace(/\/+$/, "").split("/").pop() || "~";
+}
+
+function byName(a, b) {
+  return a.localeCompare(b, undefined, { sensitivity: "base", numeric: true });
+}
+
+function map(key) {
+  return shared(key) ?? {};
+}
+
+function newId() {
+  return Math.random().toString(36).slice(2, 10);
+}
+
+function fallbackSlug(text) {
+  const words = text
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim()
+    .split(" ")
+    .filter((w) => w && !FILLER.has(w));
+
+  return words.slice(0, 4).join("-").slice(0, 40).replace(/-+$/, "") || "session";
+}
+
+// Claude Code's own default model and effort: ANTHROPIC_MODEL, then model and effortLevel in ~/.claude/settings.json.
+// The model shows as a name like "Opus 5.5". Effort is null when Claude picks it.
+async function claudeDefaults() {
+  const settings = JSON.parse((await readTextFile(`${home()}/.claude/settings.json`).catch(() => null)) ?? "{}");
+  const env = await shellRun('printf %s "$ANTHROPIC_MODEL"', []).catch(() => null);
+  const id = env?.stdout?.trim() || settings.model || null;
+  const m = id?.match(/(opus|sonnet|haiku|fable)(?:-(\d+)(?:-(\d+))?)?/i);
+  const model = m
+    ? `${m[1][0].toUpperCase()}${m[1].slice(1).toLowerCase()}${m[2] ? ` ${m[2]}${m[3] && m[3].length < 3 ? `.${m[3]}` : ""}` : ""}`
+    : id;
+
+  return { model, effort: settings.effortLevel ?? null };
+}
+
+async function shellRun(script, args) {
+  const shell = await exec("sh", [
+    "-c",
+    "dscl . -read \"/Users/$USER\" UserShell 2>/dev/null | awk '{print $2}'",
+  ]).catch(() => null);
+
+  return exec(shell?.stdout.trim() || "/bin/zsh", ["-ilc", script, "sh", ...args]);
+}
+function keyOf(action) {
+  return keys().find((k) => k.action === action || k.action.startsWith(`${action}:`))?.keys ?? null;
+}
+function prettyKey(combo) {
+  const parts = combo.split(" ")[0].split("-");
+  const key = parts.pop();
+  const mods = Object.keys(KEY_MODIFIERS)
+    .filter((m) => parts.includes(m))
+    .map((m) => KEY_MODIFIERS[m])
+    .join("");
+
+  return (
+    mods +
+    ({ up: "↑", down: "↓", left: "←", right: "→", enter: "↵", escape: "Esc", "/": "/", ",": "," }[key] ??
+      key.toUpperCase())
+  );
+}
+
+function keyLabel(action) {
+  return keyOf(action) ? prettyKey(keyOf(action)) : null;
+}
+
+// "Label (⇧⌘N)" with the key keys.json binds to action, or the label alone when none.
+function withKey(text, action) {
+  return keyLabel(action) ? `${text} (${keyLabel(action)})` : text;
+}
+
+function SKILLS_DIR() {
+  return `${home()}/.claude/skills`;
+}
+
+async function branchSlug(text, folder) {
+  const repo = base(folder)
+    .toLowerCase()
+    .split(/[^a-z0-9]+/);
+  try {
+    const answer = await quickAsk(
+      AGENTS[newSessionAgent()],
+      `${BRANCH_PROMPT}\n\n<request>\n${text.slice(0, 1600)}\n</request>\n\nBranch:`,
+      quickFlagsFor(newSessionAgent()),
+      shellRun,
+    );
+    const slug = answer
+      ? answer
+          .split("\n")
+          .pop()
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, "-")
+          .replace(/^-+|-+$/g, "")
+      : "";
+    const words = slug.split("-").filter((w) => w && !repo.includes(w));
+    if (words.length && words.length <= 7 && slug.length <= 48) return words.join("-");
+  } catch {}
+
+  return fallbackSlug(text);
+}
+
+async function ensureStartScript() {
+  const dir = `${appHome()}/data/new-session`;
+  await exec("mkdir", ["-p", dir]);
+  const scriptPath = `${dir}/start.sh`;
+  const current = await readTextFile(scriptPath).catch(() => null);
+  if (current !== START_SCRIPT) await writeTextFile(scriptPath, START_SCRIPT, current);
+  // The script that creates an opencode session with its model, effort and note, before the start script opens it.
+  const sessionScript = `${dir}/opencode-session.sh`;
+  const currentSession = await readTextFile(sessionScript).catch(() => null);
+  if (currentSession !== OPENCODE_SESSION_SCRIPT)
+    await writeTextFile(sessionScript, OPENCODE_SESSION_SCRIPT, currentSession);
+
+  return { dir, scriptPath, sessionScript };
+}
+
+function SPINOFF_DIR() {
+  return `${appHome()}/data/spinoff`;
+}
+
+async function spinOff(req) {
+  const cwd = (req.cwd ?? "").replace(/\/+$/, "");
+  const brief = (req.brief ?? "").trim();
+  if (!cwd || !brief) throw new Error("A spin-off needs the source folder (cwd) and a brief.");
+  const common = await exec("git", ["-C", cwd, "rev-parse", "--path-format=absolute", "--git-common-dir"]);
+  if (common.code !== 0) throw new Error(`${cwd} is not in a git repo.`);
+  const root = common.stdout.trim().replace(/\/\.git\/?$/, "");
+  const current = (await exec("git", ["-C", cwd, "branch", "--show-current"])).stdout.trim();
+  const stack = req.base === "stack" && current ? current : "";
+  const ps = panes();
+  const source = spaces().find((sp) => place(sp, ps).replace(/\/+$/, "") === cwd) ?? null;
+  const sourceName = source?.name ?? base(cwd);
+  const name = sessionName(req.title || brief);
+  const branch = `${conf().branchPrefix}${await branchSlug(name, root)}-${Math.random().toString(16).slice(2, 6)}`;
+  const note = [
+    `This session was spun off from the session "${sourceName}" (worktree ${cwd}). You work in a new worktree (your current folder) on branch ${branch}, based on ${stack || "the default branch"}.`,
+    `Do not edit files in ${cwd}: it belongs to the other session.`,
+    stack ? `If you open a pull request, use ${stack} as its base branch.` : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const { dir, scriptPath, sessionScript } = await ensureStartScript();
+  const messagePath = `${dir}/${newId()}.txt`;
+  await writeTextFile(messagePath, brief, null);
+  const previous = spaces().find((sp) => sp.active)?.id ?? null;
+  const focus = Boolean(shared("focus.on")) || Boolean(source && map("focus.starred")[source.id]);
+  setShared("sessions.pending", [
+    ...(shared("sessions.pending") ?? []),
+    {
+      name,
+      section: source ? (map("sessions.membership")[source.id] ?? null) : null,
+      focus,
+      where: `${messagePath}.dir`,
+      at: Date.now(),
+    },
+  ]);
+  // The new session uses the agent of the session it comes from.
+  const agent = source ? agentOf(source.id) : AGENTS[newSessionAgent()];
+  const session = agent.newSessionId();
+  setShared(
+    "sessions.pending",
+    (shared("sessions.pending") ?? []).map((p) =>
+      p.where === `${messagePath}.dir` ? { ...p, agent: agent.id, claude: session } : p,
+    ),
+  );
+  const argv = agent.start({ mode: req.mode || "auto", note: agent.id === "claude" ? note : null, session });
+  const pre = await startArgs(agent, { dir, sessionScript, session, note: agent.id === "claude" ? null : note });
+  run("space.new", {
+    name,
+    folder: root,
+    machine: source?.machine ?? "",
+    argv: ["env", `HERDR_BASE=${stack}`, ...pre.slice(1), "sh", scriptPath, root, branch, messagePath, "1", ...argv],
+  });
+  if (previous) run("space.select", { id: previous });
+  autoNotify({
+    title: `Spun off “${name}”`,
+    body: stack ? `${branch}, stacked on ${stack}` : branch,
+    level: "success",
+    timeout: 5000,
+  });
+}
+
+function sessionName(text) {
+  const line = text.split("\n")[0].trim();
+
+  return line.length > 48 ? `${line.slice(0, 47).trimEnd()}…` : line;
+}
+
+// The agent for new sessions, from the codingAgent setting.
+function newSessionAgent() {
+  return defaultAgent(conf().codingAgent);
+}
+
+// The flags of a quick question: Claude Code's quick model and effort, or opencode's quick model.
+function quickFlagsFor(id) {
+  if (id !== "opencode") return quickFlags();
+  const model = conf().opencodeQuickModel || installedAgents().opencodeQuick;
+
+  return model ? ["--model", `${model}${conf().opencodeQuickEffort ? `#${conf().opencodeQuickEffort}` : ""}`] : [];
+}
+// What goes before the start script: how it hands the first message to the agent, and the agent's first step, such
+// as creating an opencode session with its model, effort and note. The note goes in a file next to the message.
+async function startArgs(agent, { dir, sessionScript, session, model, effort, note }) {
+  let notePath = "";
+  if (note && agent.setup) {
+    notePath = `${dir}/${newId()}.note`;
+    await writeTextFile(notePath, note, null);
+  }
+  const setup = agent.setup ? agent.setup({ script: sessionScript, session, model, effort, notePath }) : "";
+  const vars = [...(agent.promptFlag ? [`PROMPT_FLAG=${agent.promptFlag}`] : []), ...(setup ? [`SETUP=${setup}`] : [])];
+
+  return vars.length ? ["env", ...vars] : [];
+}
+
+// The conversation of a session in cwd: Claude Code's newest in ~/.claude/projects, or opencode's newest session there.
+async function conversationFor(agentId, cwd) {
+  if (agentId !== "opencode") return latestConversation(cwd);
+  const r = await shellRun('cd "$1" && opencode session list --format json -n 1', [cwd]).catch(() => null);
+  try {
+    return r?.code === 0 ? (JSON.parse(r.stdout)[0]?.id ?? null) : null;
+  } catch {
+    return null;
+  }
+}
+
+// Deletes a conversation, once nothing uses it.
+async function deleteConversation(agentId, cwd, id) {
+  if (!id) return;
+  if (agentId === "opencode") {
+    await shellRun('opencode session delete "$1" >/dev/null 2>&1', [id]).catch(() => null);
+
+    return;
+  }
+  const dir = `${home()}/.claude/projects/${cwd.replace(/\/+$/, "").replace(/[^A-Za-z0-9]/g, "-")}`;
+  await exec("rm", ["-rf", `${dir}/${id}.jsonl`, `${dir}/${id}`]).catch(() => null);
+  await exec("rmdir", [dir]).catch(() => null);
+}
+
+// Which agents are installed, checked in a login shell, so the PATH is the one the sessions get. For opencode it also
+// picks a small model for quick questions, from the models it lists.
+async function checkAgents() {
+  const found = {};
+  for (const id of AGENT_ORDER)
+    found[id] = (await shellRun(`command -v ${AGENTS[id].bin} >/dev/null 2>&1`, []).catch(() => null))?.code === 0;
+  if (found.opencode) {
+    // The models with their names and effort levels, which opencode calls variants, and its default model.
+    // The model list is long, about 12 KB with each effort's settings, so it goes through a file, not the command output.
+    const listFile = `${appHome()}/data/opencode-models.json`;
+    await shellRun('opencode api GET /api/model > "$1" 2>/dev/null', [listFile]).catch(() => null);
+    const list = await readTextFile(listFile).catch(() => null);
+    const d = await shellRun("opencode api GET /api/model/default 2>/dev/null", []).catch(() => null);
+    let models = [];
+    let fallback = null;
+    try {
+      models = (JSON.parse(list || "{}").data ?? []).map((m) => ({
+        ref: `${m.providerID}/${m.id}`,
+        name: m.name || m.id,
+        efforts: (m.variants ?? []).map((v) => v.id).filter((v) => v && v !== "none"),
+      }));
+    } catch {}
+    try {
+      const m = JSON.parse(d?.stdout || "{}").data;
+      if (m) fallback = { ref: `${m.providerID}/${m.id}`, name: m.name || m.id };
+    } catch {}
+    found.opencodeModels = models;
+    found.opencodeDefault = fallback;
+    found.opencodeQuick = models.find((m) => /haiku|mini|flash|small|lite/i.test(m.name))?.ref ?? null;
+  }
+  setInstalledAgents(found);
+
+  return found;
+}
+
+async function latestConversation(cwd) {
+  const dir = `${home()}/.claude/projects/${cwd.replace(/[^A-Za-z0-9]/g, "-")}`;
+  const r = await exec("sh", ["-c", 'ls -t "$1"/*.jsonl 2>/dev/null | head -1', "sh", dir]).catch(() => null);
+  const file = r?.code === 0 ? r.stdout.trim() : "";
+
+  return file ? base(file).replace(/\.jsonl$/, "") : null;
+}
+
+async function firstStartSinceBoot(key) {
+  const r = await exec("sysctl", ["-n", "kern.boottime"]).catch(() => null);
+  const boot = r?.stdout.match(/sec = (\d+)/)?.[1];
+  if (!boot) return false;
+  const seen = shared(key);
+  if (seen === boot) return false;
+  setShared(key, boot);
+
+  return seen != null;
+}
+
+function settledDays() {
+  return conf().settledDays;
+}
+
+function allSettled() {
+  return shared("sessions.archive") ?? [];
+}
+
+function expired(entry) {
+  return Date.now() - entry.settledAt >= settledDays() * 24 * 60 * 60 * 1000;
+}
+
+function archived() {
+  return allSettled().filter((entry) => !expired(entry) || entry.kept);
+}
+
+async function cleanUpSettled(entry, force = false) {
+  const cwd = (entry.cwd ?? "").replace(/\/+$/, "");
+  const exists = cwd ? (await exec("test", ["-d", cwd]).catch(() => null))?.code === 0 : false;
+  if (exists) {
+    const dirs = await exec("git", [
+      "-C",
+      cwd,
+      "rev-parse",
+      "--path-format=absolute",
+      "--git-dir",
+      "--git-common-dir",
+    ]).catch(() => null);
+    if (dirs?.code === 0) {
+      const [dir, common] = dirs.stdout.trim().split("\n");
+      if (dir !== common) {
+        if (!force && (await exec("git", ["-C", cwd, "status", "--porcelain"])).stdout.trim())
+          return "uncommitted changes";
+        if (
+          !force &&
+          (await exec("git", ["-C", cwd, "log", "--oneline", "-n", "1", "HEAD", "--not", "--remotes"])).stdout.trim()
+        )
+          return "commits that are not on GitHub";
+        // Worktrunk removes it, as it created it: its pre-remove and post-remove hooks run, --reap stops dev servers and
+        // watchers left in the worktree, and a merged branch is deleted while an unmerged one stays. Without wt, git does it.
+        const repo = common.replace(/\/\.git\/?$/, "");
+        const viaWt = await shellRun('command wt "$@"', [
+          "-C",
+          repo,
+          "remove",
+          cwd,
+          "--foreground",
+          "--reap",
+          "-y",
+          ...(force ? ["--force"] : []),
+        ]).catch(() => null);
+        if (viaWt?.code !== 0) {
+          const removed = await exec("git", [
+            "-C",
+            repo,
+            "worktree",
+            "remove",
+            ...(force ? ["--force", "--force"] : []),
+            cwd,
+          ]);
+          if (removed.code !== 0)
+            return (
+              (removed.stderr || removed.stdout || viaWt?.stderr || "").trim().split("\n")[0] ||
+              "git worktree remove failed"
+            );
+        }
+      }
+    }
+  }
+  if (entry.claude && cwd) {
+    const live = map("sessions.claude");
+    const inUse =
+      spaces().some((sp) => live[sp.id] === entry.claude) ||
+      allSettled().some((other) => other.key !== entry.key && other.claude === entry.claude && !expired(other));
+    if (!inUse) await deleteConversation(entry.agent ?? "claude", cwd, entry.claude);
+  }
+
+  return null;
+}
+
+async function forgetSettled(entry, force = false) {
+  const kept = await cleanUpSettled(entry, force);
+  if (kept) {
+    setShared(
+      "sessions.archive",
+      allSettled().map((other) => (other.key === entry.key ? { ...other, kept } : other)),
+    );
+
+    return kept;
+  }
+  setShared(
+    "sessions.archive",
+    allSettled().filter((other) => other.key !== entry.key),
+  );
+
+  return null;
+}
+
+async function queueState(url, cwd, machine) {
+  const [, owner, name, number] = url.match(PR_LINK) ?? [];
+  const r = await exec(
+    "gh",
+    [
+      "api",
+      "graphql",
+      "-f",
+      `query=${PR_QUEUE}`,
+      "-f",
+      `owner=${owner}`,
+      "-f",
+      `name=${name}`,
+      "-F",
+      `number=${number}`,
+    ],
+    { cwd, on: machine ?? undefined },
+  );
+  if (r.code !== 0) throw new Error((r.stderr || r.stdout).trim());
+  const pr = JSON.parse(r.stdout).data.repository.pullRequest;
+  const base = pr.repository?.defaultBranchRef?.name;
+
+  return {
+    ...pr,
+    checks: pr.commits.nodes[0]?.commit.statusCheckRollup?.state ?? null,
+    stacked: Boolean(base) && pr.baseRefName !== base,
+    defaultBranch: base,
+  };
+}
+
+function autoFixBusy(id) {
+  const config = map("pr.autoFix")[id];
+  if (!config) return false;
+  if (config.paused) return true;
+  const status = map("pr.autoFixStatus")[id];
+  if (status?.state === "needs_you") return true;
+
+  return Boolean(config.round) && (!status || status.at < config.round.at);
+}
+
+function mergeWaiting(id) {
+  return map("pr.mergeWhenReady")[id] ?? null;
+}
+
+// The GitHub page of a git remote URL, in https, ssh or git@ form, or null for other hosts.
+function githubUrl(remote) {
+  const m = remote.match(/github\.com[:/]([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/);
+
+  return m ? `https://github.com/${m[1]}/${m[2]}` : null;
+}
+
+// Reopens the session's closed pull request, from the right-click menu.
+async function reopenNow(entry) {
+  const url = entry.pr?.url;
+  if (!url) return;
+  const r = await exec("gh", ["pr", "reopen", url], { cwd: entry.cwd, on: entry.machine ?? undefined });
+  if (r.code !== 0) throw new Error(((r.stderr || r.stdout) ?? "").trim() || "gh pr reopen failed");
+  const prs = { ...map("sessions.prs") };
+  for (const [key, value] of Object.entries(prs))
+    if (value?.pr?.url === url) prs[key] = { ...value, pr: { ...value.pr, state: "OPEN" } };
+  setShared("sessions.prs", prs);
+}
+
+// Marks the session's draft pull request ready for review, from the right-click menu.
+async function markReadyNow(entry) {
+  const url = entry.pr?.url;
+  if (!url) return;
+  const r = await exec("gh", ["pr", "ready", url], { cwd: entry.cwd, on: entry.machine ?? undefined });
+  if (r.code !== 0) throw new Error(((r.stderr || r.stdout) ?? "").trim() || "gh pr ready failed");
+  const prs = { ...map("sessions.prs") };
+  for (const [key, value] of Object.entries(prs))
+    if (value?.pr?.url === url) prs[key] = { ...value, pr: { ...value.pr, isDraft: false } };
+  setShared("sessions.prs", prs);
+}
+
+async function setAutoMerge(entry, on) {
+  const url = entry.pr?.url;
+  if (!url) return;
+  const gh = (args) => exec("gh", args, { cwd: entry.cwd, on: entry.machine ?? undefined });
+  const waiting = { ...map("pr.mergeWhenReady") };
+  if (!on) {
+    if (waiting[entry.id]) {
+      delete waiting[entry.id];
+      setShared("pr.mergeWhenReady", waiting);
+    }
+    clearQueueSnooze(entry.id);
+    if (entry.pr?.autoMergeRequest) await gh(["pr", "merge", url, "--disable-auto"]);
+  } else {
+    const pr = await queueState(url, entry.cwd, entry.machine);
+    if (pr.stacked)
+      throw new Error(
+        `This PR is stacked on ${pr.baseRefName}. Merge when ready works only for PRs based on ${pr.defaultBranch}. Merge the PR below it first.`,
+      );
+    if (pr.isMergeQueueEnabled) {
+      waiting[entry.id] = { url, cwd: entry.cwd, machine: entry.machine ?? null, state: "waiting", at: Date.now() };
+      setShared("pr.mergeWhenReady", waiting);
+
+      return;
+    }
+    // No merge queue: Firehouse merges it itself, in your merge hours, instead of GitHub auto-merge at any hour.
+    const method = (
+      (await gh(["repo", "view", "--json", "viewerDefaultMergeMethod", "--jq", ".viewerDefaultMergeMethod"])).stdout ??
+      ""
+    ).trim();
+    waiting[entry.id] = {
+      url,
+      cwd: entry.cwd,
+      machine: entry.machine ?? null,
+      state: "waiting",
+      direct: true,
+      method,
+      at: Date.now(),
+    };
+    setShared("pr.mergeWhenReady", waiting);
+
+    return;
+  }
+  const prs = { ...map("sessions.prs") };
+  for (const [key, value] of Object.entries(prs))
+    if (value?.pr?.url === url)
+      prs[key] = {
+        ...value,
+        pr: { ...value.pr, autoMergeRequest: on ? { enabledAt: new Date().toISOString() } : null },
+      };
+  setShared("sessions.prs", prs);
+}
+
+function request(job) {
+  setShared("sessions.requests", [...(shared("sessions.requests") ?? []), { ...job, at: Date.now() }]);
+  run("sessions.requests");
+}
+
+async function settleSession(entry) {
+  const agent = agentOf(entry.id);
+  const claude = map("sessions.claude")[entry.id] ?? (await conversationFor(agent.id, entry.cwd));
+  const pr = entry.pr
+    ? {
+        number: entry.pr.number,
+        title: entry.pr.title,
+        state: entry.pr.state,
+        isDraft: entry.pr.isDraft,
+        url: entry.pr.url,
+      }
+    : null;
+  setShared("sessions.archive", [
+    {
+      key: newId(),
+      name: entry.name,
+      folderKey: entry.folderKey,
+      cwd: entry.cwd,
+      branch: entry.branch ?? null,
+      pr,
+      claude,
+      agent: agent.id,
+      section: map("sessions.membership")[entry.id] ?? null,
+      focused: Boolean(map("focus.starred")[entry.id]),
+      settledAt: Date.now(),
+    },
+    ...archived(),
+  ]);
+  run("space.close", { id: entry.id, confirmed: true });
+}
+
+function restoreSession(entry) {
+  setShared(
+    "sessions.archive",
+    allSettled().filter((other) => other.key !== entry.key),
+  );
+  const agent = AGENTS[entry.agent] ?? AGENTS.claude;
+  setShared("sessions.pending", [
+    ...(shared("sessions.pending") ?? []),
+    {
+      name: entry.name,
+      section: entry.section,
+      focus: entry.focused,
+      claude: entry.claude,
+      agent: agent.id,
+      at: Date.now(),
+    },
+  ]);
+  run("space.new", { name: entry.name, folder: entry.cwd, argv: agent.resume(entry.claude) });
+}
+
+function mainCheckoutNote(repo) {
+  return `You are working in the main checkout of ${repo}, which must stay on its default branch (main or master). Do not create, switch or check out branches here: no git checkout, git switch, git worktree or gh pr checkout in this folder. If the work needs a branch, stop and ask the developer to start a new worktree session for it instead.`;
+}
+
+function claudePane(s, ps) {
+  const tabs = new Set((s.tabs ?? []).map((t) => t.id));
+
+  return ps.find((p) => tabs.has(p.tab) && p.terminal && isAgentPane(p));
+}
+
+function place(s, ps) {
+  const saved = map("sessions.repoOf")[s.id];
+  if (saved) return saved;
+  const tabs = new Set((s.tabs ?? []).map((t) => t.id));
+
+  return ps.find((p) => tabs.has(p.tab) && p.cwd)?.cwd || s.folder || home();
+}
+
+function age(iso) {
+  const d = (Date.now() - new Date(iso).getTime()) / 1000;
+
+  return d < 3600
+    ? `${Math.max(1, Math.round(d / 60))}m`
+    : d < 86400
+      ? `${Math.round(d / 3600)}h`
+      : d < 86400 * 60
+        ? `${Math.round(d / 86400)}d`
+        : `${Math.round(d / 86400 / 30)}mo`;
+}
+
+// The word before snoozeLabel: "while queued" for the merge queue snooze, "until ..." for the rest.
+function snoozeWord(id) {
+  return map("focus.untilQueue")[id] ? "while" : "until";
+}
+
+function snoozeLabel(id) {
+  return map("focus.untilReview")[id]
+    ? "reviewed"
+    : map("focus.untilQueue")[id]
+      ? "queued"
+      : map("focus.untilNeeded")[id]
+        ? "you need me"
+        : snoozeHint(map("focus.snoozed")[id]);
+}
+
+function pinned(id) {
+  return Boolean(map("focus.pinned")[id]);
+}
+
+function setPinned(id, on) {
+  const all = { ...map("focus.pinned") };
+  if (on) all[id] = true;
+  else delete all[id];
+  setShared("focus.pinned", all);
+}
+
+function workingFor(s) {
+  const since = (s.tabs ?? []).map((tab) => tab.working_since).filter(Boolean);
+  if (!since.length) return "";
+  const minutes = Math.max(1, Math.round((Date.now() - Math.min(...since)) / 60000));
+
+  return minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+}
+
+function star(id, on) {
+  const starred = { ...map("focus.starred") };
+  if (on) starred[id] = true;
+  else delete starred[id];
+  setShared("focus.starred", starred);
+  if (!on) snooze(id, null);
+}
+
+function snoozeSession(id, until) {
+  return snooze(id, until);
+}
+function snooze(id, until) {
+  const all = { ...map("focus.snoozed") };
+  const review = { ...map("focus.untilReview") };
+  delete all[id];
+  delete review[id];
+  const needed = { ...map("focus.untilNeeded") };
+  delete needed[id];
+  if (until === "review") review[id] = { baseline: null, at: Date.now() };
+  else if (until === "needed") needed[id] = { baseline: null, at: Date.now() };
+  else if (until) all[id] = until;
+  setShared("focus.snoozed", all);
+  setShared("focus.untilReview", review);
+  setShared("focus.untilNeeded", needed);
+  if (map("focus.untilQueue")[id])
+    setShared(
+      "focus.untilQueue",
+      Object.fromEntries(Object.entries(map("focus.untilQueue")).filter(([key]) => key !== id)),
+    );
+}
+
+// Snoozes a session while its PR is in the merge queue. A time snooze you set stays as it is.
+function queueSnooze(id) {
+  if (snoozed(id)) return;
+  setShared("focus.untilQueue", { ...map("focus.untilQueue"), [id]: true });
+}
+
+function clearQueueSnooze(id) {
+  if (!map("focus.untilQueue")[id]) return;
+  setShared(
+    "focus.untilQueue",
+    Object.fromEntries(Object.entries(map("focus.untilQueue")).filter(([key]) => key !== id)),
+  );
+}
+
+function wakeForYou(id) {
+  if (!snoozed(id)) return;
+  snooze(id, null);
+  const space = spaces().find((sp) => sp.id === id);
+  if (shared("focus.on") && !hidden(id) && !space?.active) playSound("blocked");
+}
+
+function moveTo(id, sectionId) {
+  const membership = { ...map("sessions.membership") };
+  if (sectionId) membership[id] = sectionId;
+  else delete membership[id];
+  setShared("sessions.membership", membership);
+}
+
+async function setSounds(enabled) {
+  const path = `${appHome()}/settings.json`;
+  const text = await readTextFile(path);
+  const settings = text ? JSON.parse(text) : {};
+  if ((settings.sounds?.enabled ?? true) === enabled) return;
+  settings.sounds = { ...settings.sounds, enabled };
+  await writeTextFile(path, `${JSON.stringify(settings, null, 2)}\n`, text);
+}
+
+// "dark", "light", or "system", which removes the key so Herdr follows macOS. Herdr reloads settings.json live.
+async function setAppearance(value) {
+  const path = `${appHome()}/settings.json`;
+  const text = await readTextFile(path);
+  const settings = text ? JSON.parse(text) : {};
+  if (value === "system") delete settings.appearance;
+  else settings.appearance = value;
+  await writeTextFile(path, `${JSON.stringify(settings, null, 2)}\n`, text);
+}
+
+async function syncSounds() {
+  const before = shared("focus.soundsBefore");
+  if (conf().focusMute && shared("focus.on")) {
+    if (before == null) {
+      const text = await readTextFile(`${appHome()}/settings.json`);
+      setShared("focus.soundsBefore", text ? (JSON.parse(text).sounds?.enabled ?? true) : true);
+    }
+    await setSounds(false);
+  } else if (before != null) {
+    await setSounds(before);
+    setShared("focus.soundsBefore", undefined);
+  }
+}
+
+async function setFocus(on) {
+  setShared("focus.on", on);
+  await syncSounds();
+}
+
+function prState(pr) {
+  if (!pr) return null;
+  if (pr.state === "MERGED") return "merged";
+  if (pr.state === "CLOSED") return "closed";
+
+  return pr.isDraft ? "draft" : "open";
+}
+
+function review(pr, t) {
+  if (!pr || pr.state !== "OPEN" || pr.isDraft) return null;
+  if (pr.reviewDecision === "APPROVED") return ["Approved", t.done];
+  if (pr.reviewDecision === "CHANGES_REQUESTED") return ["Changes requested", t.ansi1];
+
+  return ["Review", t.dim];
+}
+
+function sidebarHidden() {
+  const find = (node, id) => (node?.id === id ? node : (node?.children ?? []).map((c) => find(c, id)).find(Boolean));
+
+  return Boolean(find(layout(), "sidebar")?.hidden);
+}
+
+function openWelcome() {
+  return openOverlay({ mod: "sessions", kind: "dialog", width: 620, height: 700, props: { welcome: true } });
+}
+
+// Firehouse version and changelog: the repo's VERSION and CHANGELOG.md, installed into ~/.config/herdr-app/firehouse.
+function FIREHOUSE_DIR() {
+  return `${appHome()}/firehouse`;
+}
+function newerVersion(a, b) {
+  const pa = String(a).split(".").map(Number);
+  const pb = String(b).split(".").map(Number);
+  for (let i = 0; i < 3; i++) if ((pa[i] ?? 0) !== (pb[i] ?? 0)) return (pa[i] ?? 0) > (pb[i] ?? 0);
+
+  return false;
+}
+async function readFirehouse() {
+  const version = (await readTextFile(`${FIREHOUSE_DIR()}/VERSION`).catch(() => null))?.trim() || null;
+  const changelog = await readTextFile(`${FIREHOUSE_DIR()}/CHANGELOG.md`).catch(() => null);
+
+  return { version, changelog };
+}
+
+// since: show the entries newer than this version, or all of them when null.
+// update: a newer release; the dialog then reads that release's changelog and offers to update.
+function openWhatsNew(since = null, update = null) {
+  return openOverlay({
+    mod: "sessions",
+    kind: "dialog",
+    width: 560,
+    height: 520,
+    props: { whatsNew: { since, update } },
+  });
+}
+function updateVersion() {
+  const latest = shared("firehouse.latest")?.version;
+  const installed = shared("firehouse.seenVersion");
+
+  return latest && installed && newerVersion(latest, installed) ? latest : null;
+}
+
+// The gear shows a dot until the person updates or skips this version.
+function updateDot() {
+  return Boolean(updateVersion()) && shared("firehouse.updateSkipped") !== updateVersion();
+}
+// The latest release's version, or null when GitHub can't be reached. gh, when logged in, has a far higher
+// rate limit than curl without a login, which allows 60 requests an hour for each IP address.
+async function checkUpdate() {
+  const viaGh = await exec("gh", ["api", "repos/frodsan/firehouse/releases/latest", "-q", ".tag_name"]).catch(
+    () => null,
+  );
+  let tag = viaGh?.code === 0 ? viaGh.stdout.trim() : "";
+  if (!tag) {
+    const r = await exec("curl", [
+      "-fsSL",
+      "-H",
+      "Accept: application/vnd.github+json",
+      "https://api.github.com/repos/frodsan/firehouse/releases/latest",
+    ]).catch(() => null);
+    if (r?.code !== 0) return null;
+    try {
+      tag = String(JSON.parse(r.stdout).tag_name ?? "");
+    } catch {
+      return null;
+    }
+  }
+  const version = tag.replace(/^v/, "") || null;
+  if (version) setShared("firehouse.latest", { version, at: Date.now() });
+
+  return version;
+}
+
+// Saves the installed VERSION in firehouse.seenVersion. When it went up, show(since) runs: at start it opens What's new,
+// later checks pass nothing, so the dialog never opens at a random moment. Settings still link to What's new.
+// It runs at start and before each update check, because an update that changes no mod file does not reload the mod.
+async function syncInstalledVersion(show = () => {}) {
+  const { version } = await readFirehouse();
+  if (!version) return;
+  const seen = shared("firehouse.seenVersion");
+  if (seen === version) return;
+  setShared("firehouse.seenVersion", version);
+  if (seen && newerVersion(version, seen)) show(seen);
+}
+// The git repo that holds the Firehouse layout, through its link, or the Herdr folder itself.
+async function configFolder() {
+  const r = await exec("sh", [
+    "-c",
+    'cd "$(dirname "$(readlink -f "$1")")" 2>/dev/null && git rev-parse --show-toplevel',
+    "sh",
+    `${appHome()}/layouts/Firehouse.json`,
+  ]).catch(() => null);
+
+  return r?.code === 0 && r.stdout.trim() ? r.stdout.trim() : appHome();
+}
+// Starts Claude with the install prompt, which updates an existing install.
+async function startUpdate() {
+  run("space.new", {
+    name: "Update Firehouse",
+    folder: await configFolder(),
+    argv: [AGENTS[newSessionAgent()].bin],
+    task: UPDATE_PROMPT,
+  });
 }

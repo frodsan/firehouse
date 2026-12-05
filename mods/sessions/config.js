@@ -15,6 +15,7 @@ const DEFAULT_SETTINGS = {
   quickEffort: "low",
   composerAgentOpen: false,
 };
+
 export const quickFlags = () => [
   "--model",
   conf().quickModel,

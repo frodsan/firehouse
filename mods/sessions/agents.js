@@ -5,8 +5,6 @@ import { shared, setShared } from "herdr";
 
 export const AGENT_ORDER = ["claude", "opencode"];
 
-const shellQuote = (text) => `'${String(text).replace(/'/g, "'\\''")}'`;
-
 // Creates an opencode session through the API of opencode's background server, in the current folder, with a model,
 // an effort and a note that stays out of the conversation, as an instruction entry. Arguments: the session ID,
 // provider/model or "", the effort or "", and the path of the note file or "", which it deletes.
@@ -121,6 +119,7 @@ export function defaultAgent(setting) {
   const found = installedAgents();
   if (!found.at) return setting && setting !== "auto" ? setting : "claude";
   if (setting && setting !== "auto" && found[setting]) return setting;
+
   return AGENT_ORDER.find((id) => found[id]) ?? "claude";
 }
 
@@ -143,5 +142,10 @@ export async function quickAsk(agent, prompt, flags, shellRun) {
   if (!r) return "";
   const session = q.session?.(r.stdout ?? "");
   if (session) shellRun('opencode session delete "$1" >/dev/null 2>&1', [session]).catch(() => null);
+
   return r.code === 0 ? q.read(r.stdout ?? "") : "";
+}
+
+function shellQuote(text) {
+  return `'${String(text).replace(/'/g, "'\\''")}'`;
 }

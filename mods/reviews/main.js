@@ -2,20 +2,8 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, TextView, TextareaState, Textarea, InputState, Input } from "gpui-base";
 import { exec, run, notify, theme, shared, setShared, props, openOverlay, closeOverlay, settings } from "herdr";
 
-const ICON = (name) => `mods/reviews/assets/${name}.svg`;
-const SICON = (name) => `mods/sessions/assets/${name}.svg`;
-const conf = () => shared("firehouse.settings") ?? {};
-const base = (path) => (path ?? "").replace(/\/+$/, "").split("/").pop() || "~";
 const DAY_MS = 24 * 60 * 60000;
 const GAP = "\u0001gap:";
-const refreshMs = () => (conf().reviewsRefreshMinutes ?? 5) * 60000;
-// Same rule as the sessions mod: merge when ready queues pull requests only within the Firehouse merge hours.
-const inMergeHours = () => {
-  const now = new Date();
-  const h = now.getHours();
-  if ((conf().mergeWeekdays ?? true) && (now.getDay() === 0 || now.getDay() === 6)) return false;
-  return h >= (conf().mergeFromHour ?? 8) && h < (conf().mergeToHour ?? 17);
-};
 
 // Pull requests that ask for your review, and, in a second search, those assigned to you that you did not open.
 const REVIEWS_QUERY = `query {
@@ -52,246 +40,13 @@ const COMMENTS_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
 }`;
 
 const SNOOZED = "reviews.snoozed";
-const settledMs = () => (conf().reviewsKeepDays ?? 1) * DAY_MS;
-const items = () => shared("reviews.list")?.items ?? [];
-// A pull request assigned to someone other than its author is for that person, as when a bot opens it for whoever
-// asked. The list names that person, unless it is you. Many bots run as user accounts, so this does not ask for one.
-const openedFor = (pr) =>
-  (pr.assignees ?? []).find((login) => login !== shared("reviews.list")?.me && login !== pr.author) ?? null;
-// One assigned to you that you approved stays in Assigned to you, but no longer waits for you.
-const approvedByMe = (pr) =>
-  pr.reviews?.some((v) => v.author === shared("reviews.list")?.me && v.state === "APPROVED") ?? false;
-const waitsForYou = (pr) => !pr.assigned || !approvedByMe(pr);
-const settledReviews = () => shared("reviews.settled") ?? {};
-const snoozedUntil = (pr) => {
-  const entry = (shared(SNOOZED) ?? {})[pr.url];
-  return entry && entry.until > Date.now() && (!entry.head || entry.head === pr.headRefOid) ? entry.until : 0;
-};
-const isSnoozed = (pr) => snoozedUntil(pr) > 0;
-const isBot = (author) => author?.__typename === "Bot";
-// The latest review of each person, and the open review requests, from a pull request node.
-// A comment after an approval does not undo it on GitHub, so an approval or change request wins over a later comment.
-const reviewsOf = (n) =>
-  (n?.latestReviews?.nodes ?? []).map((v) => ({
-    state: (n.latestOpinionatedReviews?.nodes ?? []).find((o) => o.author?.login === v.author?.login)?.state ?? v.state,
-    author: v.author?.login ?? "ghost",
-    bot: isBot(v.author),
-    teams: (v.onBehalfOf?.nodes ?? []).map((t) => ({ slug: t.slug, name: t.name })),
-  }));
-const requestsOf = (n) =>
-  (n?.reviewRequests?.nodes ?? [])
-    .map((q) => ({
-      name: q.requestedReviewer?.login ?? (q.requestedReviewer?.slug ? `team ${q.requestedReviewer.slug}` : null),
-      owner: Boolean(q.asCodeOwner),
-      team: q.requestedReviewer?.slug ? { slug: q.requestedReviewer.slug, name: q.requestedReviewer.name } : null,
-    }))
-    .filter((q) => q.name);
 // Watched PRs stay in a Watching section until they merge or close. Each entry is
 // { pr, at, state, merge, job, remove }. merge is null, "pending", "queue", "auto" or "disable".
 // The menus only set flags. The watch copy makes every gh call, because a menu closes before an await ends.
 const WATCHED = "reviews.watched";
-const watched = () => shared(WATCHED) ?? {};
-const watchEntry = (url) => {
-  const e = watched()[url];
-  return e && !e.remove ? e : null;
-};
-// In progress: pull requests you only commented on. GitHub counts a comment as a review and drops the request, but
-// you are not done until you approve or request changes. They wait under Awaiting reply, and come back to the
-// waiting ones, tagged "new reply", when someone else comments or replies after you (replied, set on each refresh).
-// Review again, from the right-click menu on a recently reviewed one, marks it again: it waits like one with a reply.
-const inProgress = () =>
-  Object.values(settledReviews())
-    .filter((e) => e.reason === "commented" && !watchEntry(e.pr.url))
-    .map((e) => ({ ...e.pr, inProgress: true, replied: Boolean(e.replied || e.again), again: Boolean(e.again) }));
-const updateWatched = (url, change) => setShared(WATCHED, { ...watched(), [url]: { ...watched()[url], ...change } });
-const kickWatched = () => setShared("reviews.watchKick", Date.now());
-function setWatched(pr, on) {
-  if (on) setShared(WATCHED, { ...watched(), [pr.url]: { pr, at: Date.now(), state: null, merge: null } });
-  else updateWatched(pr.url, { remove: true });
-  kickWatched();
-}
-function setMerge(url, on) {
-  const entry = watchEntry(url);
-  if (!entry) return;
-  updateWatched(
-    url,
-    on ? { merge: "pending", job: null } : { merge: entry.merge === "auto" ? "disable" : null, job: null },
-  );
-  kickWatched();
-}
-const merging = (entry) => ["pending", "queue", "auto"].includes(entry?.merge);
-// Merge when ready for a pull request assigned to you, with no need to pin it first: turning it on pins it.
-// The watch copy then queues it, or merges it in a repo without a merge queue, and marks a draft ready for
-// review first. Null when it does not apply.
-function mergeAction(pr) {
-  const entry = watchEntry(pr.url);
-  if (!pr.assigned || (entry?.state && entry.state.state !== "OPEN")) return null;
-  const on = merging(entry);
-  const draft = pr.isDraft ? " It marks the draft ready for review first." : "";
-  return {
-    label: on ? "Stop merge when ready" : "Merge when ready",
-    on,
-    tip: on
-      ? "Turn off merge when ready"
-      : `Add it to the merge queue, or merge it in your merge hours, once it is approved and green.${draft}`,
-    run: () => {
-      if (!entry) {
-        setWatched(pr, true);
-        updateWatched(pr.url, { auto: true });
-      }
-      setMerge(pr.url, !on);
-    },
-  };
-}
-const findPr = (url) => items().find((p) => p.url === url) ?? settledReviews()[url]?.pr ?? watched()[url]?.pr ?? null;
-// The first pull request the list shows as waiting, for when nothing is selected. Null when you are all caught up.
-const firstWaiting = () => nextWaiting(null);
 
 const WATCH_FIELDS = `id title state isDraft mergeable mergeStateStatus reviewDecision isMergeQueueEnabled isInMergeQueue autoMergeRequest { enabledAt } baseRefName
   repository { nameWithOwner defaultBranchRef { name } } commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }`;
-async function fetchWatched(urls) {
-  const query = `query { ${urls.map((url, i) => `w${i}: resource(url: ${JSON.stringify(url)}) { ... on PullRequest { ${WATCH_FIELDS} } }`).join(" ")} }`;
-  const r = await exec("gh", ["api", "graphql", "-f", `query=${query}`]).catch(() => null);
-  if (r?.code !== 0) return null;
-  const data = JSON.parse(r.stdout).data ?? {};
-  const out = {};
-  urls.forEach((url, i) => {
-    const n = data[`w${i}`];
-    if (!n?.id) return;
-    const base = n.repository?.defaultBranchRef?.name;
-    out[url] = {
-      id: n.id,
-      title: n.title,
-      state: n.state,
-      isDraft: n.isDraft,
-      mergeable: n.mergeable,
-      mergeStateStatus: n.mergeStateStatus,
-      reviewDecision: n.reviewDecision,
-      isMergeQueueEnabled: n.isMergeQueueEnabled,
-      isInMergeQueue: n.isInMergeQueue,
-      autoMerge: Boolean(n.autoMergeRequest),
-      repo: n.repository?.nameWithOwner,
-      stacked: Boolean(base) && n.baseRefName !== base,
-      checks: n.commits?.nodes?.[0]?.commit?.statusCheckRollup?.state ?? null,
-    };
-  });
-  return out;
-}
-
-// When merge hours start next: "8:00" later today, or "tomorrow at 8:00", or "Monday at 8:00" past a weekend.
-function nextMergeStart() {
-  const from = conf().mergeFromHour ?? 8;
-  const now = new Date();
-  const day = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  if (now.getHours() >= from) day.setDate(day.getDate() + 1);
-  while ((conf().mergeWeekdays ?? true) && (day.getDay() === 0 || day.getDay() === 6)) day.setDate(day.getDate() + 1);
-  const days = Math.round((day - new Date(now.getFullYear(), now.getMonth(), now.getDate())) / DAY_MS);
-  return days === 0
-    ? `${from}:00`
-    : days === 1
-      ? `tomorrow at ${from}:00`
-      : `${day.toLocaleDateString([], { weekday: "long" })} at ${from}:00`;
-}
-
-function watchStatus(entry) {
-  const s = entry.state;
-  if (!s) return "Checking…";
-  if (s.state === "MERGED") return "Merged";
-  if (s.state === "CLOSED") return "Closed";
-  if (entry.job === "queued") return "In the merge queue";
-  if (entry.job === "dropped") return "Left the merge queue";
-  if (s.mergeable === "CONFLICTING") return "Conflicts";
-  if (s.checks === "FAILURE" || s.checks === "ERROR") return "CI failing";
-  if (s.reviewDecision === "CHANGES_REQUESTED") return "Changes requested";
-  if (s.reviewDecision === "REVIEW_REQUIRED") return "Needs another approval";
-  if (s.checks === "PENDING" || s.checks === "EXPECTED") return "CI running";
-  if (s.isDraft) return "Draft";
-  if (entry.merge === "queue" && !inMergeHours())
-    return `Ready, queues ${/^\d/.test(nextMergeStart()) ? "at " : ""}${nextMergeStart()}`;
-  if (entry.merge === "direct" && !inMergeHours())
-    return `Ready, merges ${/^\d/.test(nextMergeStart()) ? "at " : ""}${nextMergeStart()}`;
-  return "Ready to merge";
-}
-
-function ago(iso) {
-  const minutes = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60000));
-  if (minutes < 60) return `${minutes}m`;
-  const hours = Math.round(minutes / 60);
-  return hours < 48 ? `${hours}h` : `${Math.round(hours / 24)}d`;
-}
-
-function when(until) {
-  const d = new Date(until);
-  const time = `${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")}`;
-  const days = Math.round((new Date(d.toDateString()) - new Date(new Date().toDateString())) / 86400000);
-  if (days === 0) return time;
-  if (days === 1) return `tomorrow ${time}`;
-  return `${d.toLocaleDateString([], { weekday: "short" })} ${time}`;
-}
-
-// The text as GitHub shows it, in Markdown: HTML comments, which GitHub hides, go, and HTML links and line breaks
-// become Markdown. Images go, because the view cannot show pictures from the web.
-function markdownOf(body) {
-  return (body ?? "")
-    .replace(/<!--[\s\S]*?-->/g, "")
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
-    .replace(/<img[^>]*>/gi, "")
-    .replace(
-      /<a\s[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi,
-      (_m, href, text) => `[${text.replace(/<[^>]+>/g, "").trim() || href}](${href})`,
-    )
-    .replace(/<br\s*\/?>/gi, ", ")
-    .replace(/<\/?[a-z][^>]*>/gi, "")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
-}
-
-// Comments: also without the blocks that tools add between "start of" and "end of" markers.
-const plainBody = (body) =>
-  markdownOf((body ?? "").replace(/<!-{2,3} start of ([\w-]+) -->[\s\S]*?<!-{2,3} end of \1 -->/g, ""));
-
-function ownersRegex(pattern) {
-  let p = pattern;
-  const anchored = p.startsWith("/") || p.replace(/\/$/, "").includes("/");
-  p = p.replace(/^\//, "").replace(/\/$/, "");
-  let re = "";
-  for (let i = 0; i < p.length; i++) {
-    const c = p[i];
-    if (c === "*" && p[i + 1] === "*") {
-      if (p[i + 2] === "/") {
-        re += "(?:.*/)?";
-        i += 2;
-      } else {
-        re += ".*";
-        i += 1;
-      }
-    } else if (c === "*") re += "[^/]*";
-    else if (c === "?") re += "[^/]";
-    else re += c.replace(/[.+^${}()|[\]\\]/g, "\\$&");
-  }
-  return new RegExp(`${anchored ? "^" : "^(?:.*/)?"}${re}(?:/.*)?$`);
-}
-
-function parseOwners(text) {
-  return text
-    .split("\n")
-    .map((line) => line.replace(/#.*/, "").trim())
-    .filter(Boolean)
-    .map((line) => {
-      const [pattern, ...owners] = line.split(/\s+/);
-      try {
-        return { re: ownersRegex(pattern), owners: owners.map((o) => o.toLowerCase()) };
-      } catch {
-        return null;
-      }
-    })
-    .filter(Boolean);
-}
-
-function ownersOf(rules, path) {
-  for (let i = rules.length - 1; i >= 0; i--) if (rules[i].re.test(path)) return rules[i].owners;
-  return [];
-}
 
 const EMOJI = {
   THUMBS_UP: "👍",
@@ -303,95 +58,6 @@ const EMOJI = {
   ROCKET: "🚀",
   EYES: "👀",
 };
-const groups = (node) =>
-  (node?.reactionGroups ?? []).map((g) => ({
-    content: g.content,
-    count: g.reactors?.totalCount ?? 0,
-    mine: Boolean(g.viewerHasReacted),
-  }));
-
-function buildActivity(nodes) {
-  const out = [];
-  for (const n of nodes) {
-    if (isBot(n.author)) continue;
-    const actor = n.author?.login ?? "ghost";
-    if (n.__typename === "IssueComment") {
-      out.push({
-        id: n.id,
-        url: n.url,
-        type: "comment",
-        actor,
-        at: n.createdAt,
-        body: n.body ?? "",
-        reactions: groups(n),
-      });
-      continue;
-    }
-    if (n.__typename !== "PullRequestReview" || n.state === "PENDING" || n.state === "DISMISSED") continue;
-    const body = (n.body ?? "").trim();
-    const inline = n.comments?.totalCount ?? 0;
-    if (n.state === "COMMENTED" && !body && !inline) continue;
-    out.push({
-      id: n.id,
-      url: n.url,
-      type: "review",
-      state: n.state,
-      actor,
-      at: n.createdAt,
-      body,
-      inline,
-      reactions: groups(n),
-    });
-  }
-  return out.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
-}
-
-function linkRefs(markdown, repo) {
-  return markdown
-    .split(/(```[\s\S]*?```|`[^`\n]*`)/)
-    .map((part, i) =>
-      i % 2
-        ? part
-        : part.replace(
-            /(^|[^\w/[\]#&`])(?:([\w.-]+\/[\w.-]+))?#(\d+)\b(?!\])/g,
-            (_m, before, other, number) =>
-              `${before}[${other ? `${other}#` : "#"}${number}](https://github.com/${other ?? repo}/pull/${number})`,
-          ),
-    )
-    .join("");
-}
-
-// The pull requests the list shows as waiting, in its order: by repo name, then as GitHub listed them.
-// After the review of `url`, the next one to show: the one after it, or the first when it was last.
-function nextWaiting(url) {
-  const settled = settledReviews();
-  const listed = items().filter(
-    (pr) => !settled[pr.url] && !isSnoozed(pr) && (!pr.isDraft || pr.assigned) && waitsForYou(pr),
-  );
-  const waiting = [...listed, ...inProgress().filter((p) => p.replied && !listed.some((pr) => pr.url === p.url))];
-  // Assigned to you comes first, as in the list.
-  const ordered = waiting
-    .map((pr, i) => ({ pr, i }))
-    .sort(
-      (a, b) =>
-        Number(Boolean(b.pr.assigned)) - Number(Boolean(a.pr.assigned)) ||
-        base(a.pr.repo).localeCompare(base(b.pr.repo), undefined, { sensitivity: "base" }) ||
-        a.i - b.i,
-    )
-    .map((e) => e.pr);
-  const at = ordered.findIndex((pr) => pr.url === url);
-  const rest = ordered.filter((pr) => pr.url !== url);
-  if (!rest.length) return null;
-  return at < 0 ? rest[0] : rest[at % rest.length];
-}
-
-function selectReview(url) {
-  setShared("reviews.selected", url);
-  setShared("reviews.selectedAt", Date.now());
-  run("layout.select", { stack: "views", child: "reviews-view" });
-}
-
-const isRefreshing = () => (shared("reviews.refresh") ?? 0) > (shared("reviews.list")?.at ?? 0);
 
 export default class Reviews extends View {
   init(_props, cx) {
@@ -423,6 +89,7 @@ export default class Reviews extends View {
         : "description";
       this.shown = null;
       cx.timer.every(2000, (cx) => cx.notify());
+
       return;
     }
     // The watch copy fetches. Redraw when a refresh starts or ends, so the spinner shows and stops.
@@ -510,10 +177,12 @@ export default class Reviews extends View {
             ]);
             if (r.code !== 0) {
               fail(`Could not mark ${name} ready for review`, r);
+
               return false;
             }
             s.isDraft = false;
             change.pr.isDraft = false;
+
             return true;
           };
           if (entry.merge === "disable") {
@@ -620,6 +289,7 @@ export default class Reviews extends View {
             at: Date.now(),
             error: "Could not load review requests. Is gh logged in?",
           });
+
           return;
         }
         const parsed = JSON.parse(r.stdout).data ?? {};
@@ -737,6 +407,7 @@ export default class Reviews extends View {
                       : null;
             if (reason) {
               settled[url] = { ...e, reason, again: false, replied: false, at: fetchedAt };
+
               return;
             }
             // Something new from someone else after your last review: a pull request comment, or the last word in a thread.
@@ -802,6 +473,7 @@ export default class Reviews extends View {
         })
         .child(svg(icon).size(13).flex_none().text_color(t.muted))
         .child(div().flex_1().truncate().child(label));
+
     return v_flex()
       .id("reviews-menu")
       .w_full()
@@ -880,6 +552,7 @@ export default class Reviews extends View {
       const repo = base(pr.repo);
       groups.set(repo, [...(groups.get(repo) ?? []), pr]);
     }
+
     return [...groups.entries()]
       .sort(([a], [b]) => a.localeCompare(b, undefined, { sensitivity: "base" }))
       .flatMap(([repo, prs]) => {
@@ -911,6 +584,7 @@ export default class Reviews extends View {
           )
           .child(div().flex_1().min_w(0).truncate().child(repo))
           .child(div().flex_none().text_size(11.5).font_normal().text_color(t.dim).child(String(prs.length)));
+
         return closed ? [head] : [head, ...prs.map((pr) => row(pr, true))];
       });
   }
@@ -963,6 +637,7 @@ export default class Reviews extends View {
             .child(action.label),
         ),
       );
+
     return open ? [head, ...rows] : [head];
   }
 
@@ -1008,12 +683,14 @@ export default class Reviews extends View {
       const entry = watchEntry(pr.url);
       if (entry?.state) return watchStatus(entry);
       if (entry) return "Checking…";
+
       return approvedByMe(pr) ? "Approved by you" : null;
     };
     const row = (pr, grouped = false) => {
       const key = `review-${pr.url}`;
       const on = pr.url === selected;
       const status = assignedStatus(pr);
+
       return h_flex()
         .id(key)
         .px(8)
@@ -1106,6 +783,7 @@ export default class Reviews extends View {
           : e.merge === "auto"
             ? "Auto-merge is on: GitHub merges this PR when it is ready"
             : "Turning on merge when ready…";
+
       return h_flex()
         .id(`review-watched-${e.pr.url}`)
         .px(8)
@@ -1148,6 +826,7 @@ export default class Reviews extends View {
           ),
         );
     };
+
     return v_flex()
       .size_full()
       .min_h(0)
@@ -1304,6 +983,7 @@ export default class Reviews extends View {
         ? (JSON.parse(r.stdout).data?.organization?.teams?.nodes ?? []).map((n) => `@${org}/${n.slug}`.toLowerCase())
         : [];
     this.me[org] = { mine: new Set([`@${login}`.toLowerCase(), ...teams]), at: Date.now() };
+
     return this.me[org];
   }
 
@@ -1325,6 +1005,7 @@ export default class Reviews extends View {
       }
     }
     this.rules[key] = { rules, at: Date.now() };
+
     return rules;
   }
 
@@ -1419,6 +1100,7 @@ export default class Reviews extends View {
           .map((line) => JSON.parse(line))
           .map((file) => {
             const owners = ownersOf(rules, file.filename);
+
             return {
               ...file,
               owners,
@@ -1447,6 +1129,7 @@ export default class Reviews extends View {
       }
       cx.notify();
     });
+
     return this.details[key];
   }
 
@@ -1564,6 +1247,7 @@ export default class Reviews extends View {
           })
           .child(this.busyThread === th.id ? "…" : th.resolved ? "Unresolve" : "Resolve"),
       );
+
     return v_flex()
       .mx(14)
       .my(6)
@@ -1676,6 +1360,7 @@ export default class Reviews extends View {
         out.push(...next.lines);
       }
     }
+
     return out;
   }
 
@@ -1719,6 +1404,7 @@ export default class Reviews extends View {
       if (r?.code !== 0) {
         this.fileText[key] = { error: "Could not load the file" };
         cx.notify();
+
         return;
       }
       this.fileText[key] = { lines: r.stdout.replace(/\n$/, "").split("\n") };
@@ -1744,6 +1430,7 @@ export default class Reviews extends View {
         .on_click((_e, cx) => this.expandGap(file, Number(gap), how, cx))
         .child(icon);
     const small = hidden != null && hidden <= 20;
+
     return h_flex()
       .id(`gap-${file.filename}-${gap}`)
       .w_full()
@@ -1813,6 +1500,7 @@ export default class Reviews extends View {
     };
     const half = (entry, side, kind) => {
       const spot = entry ? { path: file.filename, side, line: entry.n, text: entry.text ?? "" } : null;
+
       return (
         h_flex()
           .id(`half-${file.filename}-${rows.length}-${side}`)
@@ -1897,6 +1585,7 @@ export default class Reviews extends View {
     }
     flush();
     const loose = threads.filter((th) => !placed.has(th.id));
+
     return v_flex()
       .id(`diff-${file.filename}`)
       .border_t_1()
@@ -2006,6 +1695,7 @@ export default class Reviews extends View {
         }
     }
     const loose = threads.filter((th) => !placed.has(th.id));
+
     return v_flex()
       .id(`diff-${file.filename}`)
       .border_t_1()
@@ -2054,6 +1744,7 @@ export default class Reviews extends View {
       };
       cx.notify();
     });
+
     return this.rulesets[key];
   }
 
@@ -2061,6 +1752,7 @@ export default class Reviews extends View {
     const segments = (parts) => {
       const total = parts.reduce((sum, [n]) => sum + n, 0);
       if (!total) return div().w_full().h(6).rounded(3).border_1().border_color(t.border);
+
       return h_flex()
         .w_full()
         .h(6)
@@ -2197,6 +1889,7 @@ export default class Reviews extends View {
         ),
       );
     const panel = this.reviewersPanel(t, live, cx, details);
+
     return v_flex()
       .rounded(10)
       .border_1()
@@ -2220,6 +1913,7 @@ export default class Reviews extends View {
       this.teams[key] = { members: r?.code === 0 ? r.stdout.split("\n").filter(Boolean) : null, at: Date.now() };
       cx.notify();
     });
+
     return this.teams[key].members;
   }
 
@@ -2296,6 +1990,7 @@ export default class Reviews extends View {
       const m = u.waiting ? null : mark[u.state];
       const again = !u.waiting && !u.bot && u.login !== this.login && u.login !== pr.author;
       const key = `reviewer-${u.login}`;
+
       return (
         h_flex()
           .id(key)
@@ -2472,11 +2167,13 @@ export default class Reviews extends View {
         const m = this.reviewerMatches;
         if (!typed || !m) {
           this.reviewerShown = [];
+
           return el;
         }
         const list = m.list.filter((x) => !taken.has(x.value));
         this.reviewerShown = list;
         const pick = Math.min(this.reviewerPick ?? 0, Math.max(0, list.length - 1));
+
         return el.child(
           v_flex()
             .rounded(7)
@@ -2518,6 +2215,7 @@ export default class Reviews extends View {
             ),
         );
       });
+
     return v_flex()
       .py(6)
       .children(rows)
@@ -2537,6 +2235,7 @@ export default class Reviews extends View {
     if (!pr || !text) {
       this.reviewerMatches = null;
       cx.notify();
+
       return;
     }
     cx.timer.after(250, (cx) => {
@@ -2609,6 +2308,7 @@ export default class Reviews extends View {
           level: "error",
         });
         cx.notify();
+
         return;
       }
       notify({ title: `Asked ${clean} for a review`, level: "success", timeout: 3000 });
@@ -2646,6 +2346,7 @@ export default class Reviews extends View {
           body: (r?.stderr ?? "").trim().split("\n").pop() || "GitHub refused the request.",
           level: "error",
         });
+
         return;
       }
       notify({ title: `Asked ${login} for a review`, level: "success", timeout: 3000 });
@@ -2691,6 +2392,7 @@ export default class Reviews extends View {
     }
     parts.push({ text: raw.slice(last) });
     if (parts.length === 1) return TextView.markdown(key, linkRefs(clean(raw), repo)).selectable(true);
+
     return v_flex()
       .gap(8)
       .children(
@@ -2698,10 +2400,12 @@ export default class Reviews extends View {
           .map((part, i) => {
             if (part.label == null) {
               const text = clean(part.text);
+
               return text ? TextView.markdown(`${key}-${i}`, linkRefs(text, repo)).selectable(true) : null;
             }
             const id = `${key}-details-${i}`;
             const open = this.openDetails.has(id);
+
             return v_flex()
               .gap(6)
               .child(
@@ -2744,6 +2448,7 @@ export default class Reviews extends View {
 
   checkCount(pr) {
     const d = this.details?.[`${pr.url}@${pr.headRefOid}`];
+
     return d?.checks?.list ? d.checks.list.length : null;
   }
 
@@ -2788,6 +2493,7 @@ export default class Reviews extends View {
       if (!rows.length) return [];
       const key = `checks.${kind}.open`;
       const open = localStorage.getItem(key) == null ? !foldedByDefault : localStorage.getItem(key) === "1";
+
       return [
         v_flex()
           .gap(6)
@@ -2827,6 +2533,7 @@ export default class Reviews extends View {
           ),
       ];
     };
+
     return v_flex()
       .gap(18)
       .children(group("failing", "Failing", false))
@@ -2856,6 +2563,7 @@ export default class Reviews extends View {
           cx.notify();
         })
         .child(svg(ICON(icon)).size(12).flex_none());
+
     return h_flex()
       .gap(4)
       .child(
@@ -2927,6 +2635,7 @@ export default class Reviews extends View {
         cx.notify();
       });
     };
+
     return v_flex()
       .gap(8)
       .child(this.input(t, ed.state, 3, "edit"))
@@ -2985,6 +2694,7 @@ export default class Reviews extends View {
           this.react(subjectId, g.content, g.mine, cx);
         })
         .child(`${EMOJI[g.content] ?? g.content} ${g.count}`);
+
     return v_flex()
       .gap(4)
       .child(
@@ -3028,6 +2738,7 @@ export default class Reviews extends View {
             .children(
               Object.entries(EMOJI).map(([content, emoji]) => {
                 const mine = (list ?? []).some((g) => g.content === content && g.mine);
+
                 return div()
                   .id(`pick-${subjectId}-${content}`)
                   .px(6)
@@ -3185,6 +2896,7 @@ export default class Reviews extends View {
       ["numbered", "Numbered list"],
       ["task", "Task list"],
     ];
+
     return h_flex()
       .gap(1)
       .items_center()
@@ -3236,6 +2948,7 @@ export default class Reviews extends View {
       .split("\n")
       .reduce((n, line) => n + Math.max(1, Math.ceil(line.length / 90)), 0);
     const height = Math.min(18, Math.max(rows, lines)) * 20 + 16;
+
     return v_flex()
       .gap(6)
       .child(
@@ -3293,6 +3006,7 @@ export default class Reviews extends View {
   commentBox(t) {
     const pr = this.pr;
     const busy = this.posting === "comment";
+
     return v_flex()
       .gap(8)
       .child(this.input(t, this.newComment, 3, "comment"))
@@ -3355,6 +3069,7 @@ export default class Reviews extends View {
     const pr = this.pr;
     const draft = this.draft;
     const busy = this.posting === "draft";
+
     return (
       v_flex()
         .mx(14)
@@ -3471,6 +3186,7 @@ export default class Reviews extends View {
 
   currentPending() {
     const pr = this.pr;
+
     return pr ? (this.details?.[`${pr.url}@${pr.headRefOid}`]?.pending ?? null) : null;
   }
 
@@ -3481,6 +3197,7 @@ export default class Reviews extends View {
     if (r.code !== 0) throw new Error((r.stderr ?? "").trim().split("\n")[0] || "GitHub refused the request.");
     const out = JSON.parse(r.stdout);
     if (out.errors?.length) throw new Error(out.errors[0].message);
+
     return out.data;
   }
 
@@ -3494,6 +3211,7 @@ export default class Reviews extends View {
       "mutation($p: ID!, $c: GitObjectID!) { addPullRequestReview(input: { pullRequestId: $p, commitOID: $c }) { pullRequestReview { id } } }",
       { p: prId, c: pr.headRefOid },
     );
+
     return data.addPullRequestReview.pullRequestReview.id;
   }
 
@@ -3550,6 +3268,7 @@ export default class Reviews extends View {
               : "Add it to the merge queue, or turn on auto-merge, once it is approved and green",
             () => setMerge(pr.url, !on),
           ];
+
     return h_flex()
       .id("review-watch")
       .flex_none()
@@ -3597,6 +3316,7 @@ export default class Reviews extends View {
 
   reviewButton(t, pr, details) {
     const count = details?.pending?.count ?? 0;
+
     return h_flex()
       .id("review-changes")
       .flex_none()
@@ -3670,6 +3390,7 @@ export default class Reviews extends View {
             .child(div().text_size(12).text_color(t.dim).child(hint)),
         );
     const pending = details?.pending?.count ?? 0;
+
     return v_flex()
       .gap(14)
       .p(16)
@@ -3811,6 +3532,7 @@ export default class Reviews extends View {
       const text = plainBody(e.body);
       if (!text) return null;
       const long = text.length > 700 && !this.openBodies.has(e.id);
+
       return v_flex()
         .gap(4)
         .child(
@@ -3842,6 +3564,7 @@ export default class Reviews extends View {
     const row = (e, i) => {
       const text = body(e);
       const last = i === list.length - 1;
+
       return h_flex()
         .gap(12)
         .items_start()
@@ -3882,6 +3605,7 @@ export default class Reviews extends View {
             .when(Boolean(text), (el) => el.child(this.reactionsRow(t, e.id, e.reactions, this.commentActions(t, e)))),
         );
     };
+
     return v_flex()
       .gap(12)
       .child(v_flex().pb(8).child(this.commentBox(t)))
@@ -3910,6 +3634,7 @@ export default class Reviews extends View {
   tabs(t, pr, _cx) {
     const tab = (id, text, count = null, icon = null) => {
       const on = (this.tab ?? "description") === id;
+
       return div()
         .id(`tab-${id}`)
         .px(2)
@@ -3951,6 +3676,7 @@ export default class Reviews extends View {
             ),
         );
     };
+
     return h_flex()
       .gap(20)
       .border_b_1()
@@ -3988,6 +3714,7 @@ export default class Reviews extends View {
       if (!node?.files?.pageInfo?.hasNextPage) break;
       after = node.files.pageInfo.endCursor;
     }
+
     return { id, states };
   }
 
@@ -4033,6 +3760,7 @@ export default class Reviews extends View {
           cx.notify();
         })
         .child(label);
+
     return h_flex()
       .p(2)
       .gap(2)
@@ -4083,6 +3811,7 @@ export default class Reviews extends View {
     const fileRow = (file) => {
       const byDefault = !file.viewed;
       const open = byDefault !== this.toggled.has(file.filename);
+
       return v_flex()
         .child(
           h_flex()
@@ -4139,6 +3868,7 @@ export default class Reviews extends View {
                 this.patchLines(file).some((l) => l.startsWith(GAP)),
               (el) => {
                 const open = Object.keys(this.expand?.[this.expandKey(file)] ?? {}).length > 0;
+
                 return el.child(
                   div()
                     .id(`expand-all-${file.filename}`)
@@ -4228,6 +3958,7 @@ export default class Reviews extends View {
     };
     const chip = (id, label, count) => {
       const on = filter === id;
+
       return h_flex()
         .id(`filter-${id}`)
         .px(10)
@@ -4247,6 +3978,7 @@ export default class Reviews extends View {
         .child(label)
         .child(div().px(6).rounded(8).bg(t.raised).text_size(11).text_color(t.muted).child(String(count)));
     };
+
     return v_flex()
       .gap(10)
       .child(
@@ -4346,6 +4078,7 @@ export default class Reviews extends View {
     const drafts = items().filter((p) => p.isDraft && !p.assigned && !settledReviews()[p.url]).length;
     const watching = Object.values(watched()).filter((e) => !e.remove).length;
     const line = (text) => div().text_size(12.5).text_color(t.muted).child(text);
+
     return v_flex()
       .flex_1()
       .items_center()
@@ -4401,6 +4134,7 @@ export default class Reviews extends View {
     this.repo = pr.repo;
     this.pr = pr;
     const details = this.load(pr, cx);
+
     return v_flex()
       .id("review-detail")
       .flex_1()
@@ -4523,6 +4257,7 @@ export default class Reviews extends View {
       this.toggled = new Set();
       this.fileFilter = null;
     }
+
     return h_flex()
       .size_full()
       .min_h(0)
@@ -4530,4 +4265,420 @@ export default class Reviews extends View {
       .text_color(t.foreground)
       .child(this.detail(t, pr, cx));
   }
+}
+
+function ICON(name) {
+  return `mods/reviews/assets/${name}.svg`;
+}
+
+function SICON(name) {
+  return `mods/sessions/assets/${name}.svg`;
+}
+
+function conf() {
+  return shared("firehouse.settings") ?? {};
+}
+
+function base(path) {
+  return (path ?? "").replace(/\/+$/, "").split("/").pop() || "~";
+}
+
+function refreshMs() {
+  return (conf().reviewsRefreshMinutes ?? 5) * 60000;
+}
+
+// Same rule as the sessions mod: merge when ready queues pull requests only within the Firehouse merge hours.
+function inMergeHours() {
+  const now = new Date();
+  const h = now.getHours();
+  if ((conf().mergeWeekdays ?? true) && (now.getDay() === 0 || now.getDay() === 6)) return false;
+
+  return h >= (conf().mergeFromHour ?? 8) && h < (conf().mergeToHour ?? 17);
+}
+
+function settledMs() {
+  return (conf().reviewsKeepDays ?? 1) * DAY_MS;
+}
+
+function items() {
+  return shared("reviews.list")?.items ?? [];
+}
+
+// A pull request assigned to someone other than its author is for that person, as when a bot opens it for whoever
+// asked. The list names that person, unless it is you. Many bots run as user accounts, so this does not ask for one.
+function openedFor(pr) {
+  return (pr.assignees ?? []).find((login) => login !== shared("reviews.list")?.me && login !== pr.author) ?? null;
+}
+
+// One assigned to you that you approved stays in Assigned to you, but no longer waits for you.
+function approvedByMe(pr) {
+  return pr.reviews?.some((v) => v.author === shared("reviews.list")?.me && v.state === "APPROVED") ?? false;
+}
+
+function waitsForYou(pr) {
+  return !pr.assigned || !approvedByMe(pr);
+}
+
+function settledReviews() {
+  return shared("reviews.settled") ?? {};
+}
+
+function snoozedUntil(pr) {
+  const entry = (shared(SNOOZED) ?? {})[pr.url];
+
+  return entry && entry.until > Date.now() && (!entry.head || entry.head === pr.headRefOid) ? entry.until : 0;
+}
+
+function isSnoozed(pr) {
+  return snoozedUntil(pr) > 0;
+}
+
+function isBot(author) {
+  return author?.__typename === "Bot";
+}
+
+// The latest review of each person, and the open review requests, from a pull request node.
+// A comment after an approval does not undo it on GitHub, so an approval or change request wins over a later comment.
+function reviewsOf(n) {
+  return (n?.latestReviews?.nodes ?? []).map((v) => ({
+    state: (n.latestOpinionatedReviews?.nodes ?? []).find((o) => o.author?.login === v.author?.login)?.state ?? v.state,
+    author: v.author?.login ?? "ghost",
+    bot: isBot(v.author),
+    teams: (v.onBehalfOf?.nodes ?? []).map((t) => ({ slug: t.slug, name: t.name })),
+  }));
+}
+
+function requestsOf(n) {
+  return (n?.reviewRequests?.nodes ?? [])
+    .map((q) => ({
+      name: q.requestedReviewer?.login ?? (q.requestedReviewer?.slug ? `team ${q.requestedReviewer.slug}` : null),
+      owner: Boolean(q.asCodeOwner),
+      team: q.requestedReviewer?.slug ? { slug: q.requestedReviewer.slug, name: q.requestedReviewer.name } : null,
+    }))
+    .filter((q) => q.name);
+}
+
+function watched() {
+  return shared(WATCHED) ?? {};
+}
+
+function watchEntry(url) {
+  const e = watched()[url];
+
+  return e && !e.remove ? e : null;
+}
+
+// In progress: pull requests you only commented on. GitHub counts a comment as a review and drops the request, but
+// you are not done until you approve or request changes. They wait under Awaiting reply, and come back to the
+// waiting ones, tagged "new reply", when someone else comments or replies after you (replied, set on each refresh).
+// Review again, from the right-click menu on a recently reviewed one, marks it again: it waits like one with a reply.
+function inProgress() {
+  return Object.values(settledReviews())
+    .filter((e) => e.reason === "commented" && !watchEntry(e.pr.url))
+    .map((e) => ({ ...e.pr, inProgress: true, replied: Boolean(e.replied || e.again), again: Boolean(e.again) }));
+}
+
+function updateWatched(url, change) {
+  return setShared(WATCHED, { ...watched(), [url]: { ...watched()[url], ...change } });
+}
+
+function kickWatched() {
+  return setShared("reviews.watchKick", Date.now());
+}
+function setWatched(pr, on) {
+  if (on) setShared(WATCHED, { ...watched(), [pr.url]: { pr, at: Date.now(), state: null, merge: null } });
+  else updateWatched(pr.url, { remove: true });
+  kickWatched();
+}
+function setMerge(url, on) {
+  const entry = watchEntry(url);
+  if (!entry) return;
+  updateWatched(
+    url,
+    on ? { merge: "pending", job: null } : { merge: entry.merge === "auto" ? "disable" : null, job: null },
+  );
+  kickWatched();
+}
+
+function merging(entry) {
+  return ["pending", "queue", "auto"].includes(entry?.merge);
+}
+// Merge when ready for a pull request assigned to you, with no need to pin it first: turning it on pins it.
+// The watch copy then queues it, or merges it in a repo without a merge queue, and marks a draft ready for
+// review first. Null when it does not apply.
+function mergeAction(pr) {
+  const entry = watchEntry(pr.url);
+  if (!pr.assigned || (entry?.state && entry.state.state !== "OPEN")) return null;
+  const on = merging(entry);
+  const draft = pr.isDraft ? " It marks the draft ready for review first." : "";
+
+  return {
+    label: on ? "Stop merge when ready" : "Merge when ready",
+    on,
+    tip: on
+      ? "Turn off merge when ready"
+      : `Add it to the merge queue, or merge it in your merge hours, once it is approved and green.${draft}`,
+    run: () => {
+      if (!entry) {
+        setWatched(pr, true);
+        updateWatched(pr.url, { auto: true });
+      }
+      setMerge(pr.url, !on);
+    },
+  };
+}
+
+function findPr(url) {
+  return items().find((p) => p.url === url) ?? settledReviews()[url]?.pr ?? watched()[url]?.pr ?? null;
+}
+
+// The first pull request the list shows as waiting, for when nothing is selected. Null when you are all caught up.
+function firstWaiting() {
+  return nextWaiting(null);
+}
+async function fetchWatched(urls) {
+  const query = `query { ${urls.map((url, i) => `w${i}: resource(url: ${JSON.stringify(url)}) { ... on PullRequest { ${WATCH_FIELDS} } }`).join(" ")} }`;
+  const r = await exec("gh", ["api", "graphql", "-f", `query=${query}`]).catch(() => null);
+  if (r?.code !== 0) return null;
+  const data = JSON.parse(r.stdout).data ?? {};
+  const out = {};
+  urls.forEach((url, i) => {
+    const n = data[`w${i}`];
+    if (!n?.id) return;
+    const base = n.repository?.defaultBranchRef?.name;
+    out[url] = {
+      id: n.id,
+      title: n.title,
+      state: n.state,
+      isDraft: n.isDraft,
+      mergeable: n.mergeable,
+      mergeStateStatus: n.mergeStateStatus,
+      reviewDecision: n.reviewDecision,
+      isMergeQueueEnabled: n.isMergeQueueEnabled,
+      isInMergeQueue: n.isInMergeQueue,
+      autoMerge: Boolean(n.autoMergeRequest),
+      repo: n.repository?.nameWithOwner,
+      stacked: Boolean(base) && n.baseRefName !== base,
+      checks: n.commits?.nodes?.[0]?.commit?.statusCheckRollup?.state ?? null,
+    };
+  });
+
+  return out;
+}
+
+// When merge hours start next: "8:00" later today, or "tomorrow at 8:00", or "Monday at 8:00" past a weekend.
+function nextMergeStart() {
+  const from = conf().mergeFromHour ?? 8;
+  const now = new Date();
+  const day = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  if (now.getHours() >= from) day.setDate(day.getDate() + 1);
+  while ((conf().mergeWeekdays ?? true) && (day.getDay() === 0 || day.getDay() === 6)) day.setDate(day.getDate() + 1);
+  const days = Math.round((day - new Date(now.getFullYear(), now.getMonth(), now.getDate())) / DAY_MS);
+
+  return days === 0
+    ? `${from}:00`
+    : days === 1
+      ? `tomorrow at ${from}:00`
+      : `${day.toLocaleDateString([], { weekday: "long" })} at ${from}:00`;
+}
+
+function watchStatus(entry) {
+  const s = entry.state;
+  if (!s) return "Checking…";
+  if (s.state === "MERGED") return "Merged";
+  if (s.state === "CLOSED") return "Closed";
+  if (entry.job === "queued") return "In the merge queue";
+  if (entry.job === "dropped") return "Left the merge queue";
+  if (s.mergeable === "CONFLICTING") return "Conflicts";
+  if (s.checks === "FAILURE" || s.checks === "ERROR") return "CI failing";
+  if (s.reviewDecision === "CHANGES_REQUESTED") return "Changes requested";
+  if (s.reviewDecision === "REVIEW_REQUIRED") return "Needs another approval";
+  if (s.checks === "PENDING" || s.checks === "EXPECTED") return "CI running";
+  if (s.isDraft) return "Draft";
+  if (entry.merge === "queue" && !inMergeHours())
+    return `Ready, queues ${/^\d/.test(nextMergeStart()) ? "at " : ""}${nextMergeStart()}`;
+  if (entry.merge === "direct" && !inMergeHours())
+    return `Ready, merges ${/^\d/.test(nextMergeStart()) ? "at " : ""}${nextMergeStart()}`;
+
+  return "Ready to merge";
+}
+
+function ago(iso) {
+  const minutes = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60000));
+  if (minutes < 60) return `${minutes}m`;
+  const hours = Math.round(minutes / 60);
+
+  return hours < 48 ? `${hours}h` : `${Math.round(hours / 24)}d`;
+}
+
+function when(until) {
+  const d = new Date(until);
+  const time = `${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")}`;
+  const days = Math.round((new Date(d.toDateString()) - new Date(new Date().toDateString())) / 86400000);
+  if (days === 0) return time;
+  if (days === 1) return `tomorrow ${time}`;
+
+  return `${d.toLocaleDateString([], { weekday: "short" })} ${time}`;
+}
+
+// The text as GitHub shows it, in Markdown: HTML comments, which GitHub hides, go, and HTML links and line breaks
+// become Markdown. Images go, because the view cannot show pictures from the web.
+function markdownOf(body) {
+  return (body ?? "")
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
+    .replace(/<img[^>]*>/gi, "")
+    .replace(
+      /<a\s[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi,
+      (_m, href, text) => `[${text.replace(/<[^>]+>/g, "").trim() || href}](${href})`,
+    )
+    .replace(/<br\s*\/?>/gi, ", ")
+    .replace(/<\/?[a-z][^>]*>/gi, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+// Comments: also without the blocks that tools add between "start of" and "end of" markers.
+function plainBody(body) {
+  return markdownOf((body ?? "").replace(/<!-{2,3} start of ([\w-]+) -->[\s\S]*?<!-{2,3} end of \1 -->/g, ""));
+}
+
+function ownersRegex(pattern) {
+  let p = pattern;
+  const anchored = p.startsWith("/") || p.replace(/\/$/, "").includes("/");
+  p = p.replace(/^\//, "").replace(/\/$/, "");
+  let re = "";
+  for (let i = 0; i < p.length; i++) {
+    const c = p[i];
+    if (c === "*" && p[i + 1] === "*") {
+      if (p[i + 2] === "/") {
+        re += "(?:.*/)?";
+        i += 2;
+      } else {
+        re += ".*";
+        i += 1;
+      }
+    } else if (c === "*") re += "[^/]*";
+    else if (c === "?") re += "[^/]";
+    else re += c.replace(/[.+^${}()|[\]\\]/g, "\\$&");
+  }
+
+  return new RegExp(`${anchored ? "^" : "^(?:.*/)?"}${re}(?:/.*)?$`);
+}
+
+function parseOwners(text) {
+  return text
+    .split("\n")
+    .map((line) => line.replace(/#.*/, "").trim())
+    .filter(Boolean)
+    .map((line) => {
+      const [pattern, ...owners] = line.split(/\s+/);
+      try {
+        return { re: ownersRegex(pattern), owners: owners.map((o) => o.toLowerCase()) };
+      } catch {
+        return null;
+      }
+    })
+    .filter(Boolean);
+}
+
+function ownersOf(rules, path) {
+  for (let i = rules.length - 1; i >= 0; i--) if (rules[i].re.test(path)) return rules[i].owners;
+
+  return [];
+}
+
+function groups(node) {
+  return (node?.reactionGroups ?? []).map((g) => ({
+    content: g.content,
+    count: g.reactors?.totalCount ?? 0,
+    mine: Boolean(g.viewerHasReacted),
+  }));
+}
+
+function buildActivity(nodes) {
+  const out = [];
+  for (const n of nodes) {
+    if (isBot(n.author)) continue;
+    const actor = n.author?.login ?? "ghost";
+    if (n.__typename === "IssueComment") {
+      out.push({
+        id: n.id,
+        url: n.url,
+        type: "comment",
+        actor,
+        at: n.createdAt,
+        body: n.body ?? "",
+        reactions: groups(n),
+      });
+      continue;
+    }
+    if (n.__typename !== "PullRequestReview" || n.state === "PENDING" || n.state === "DISMISSED") continue;
+    const body = (n.body ?? "").trim();
+    const inline = n.comments?.totalCount ?? 0;
+    if (n.state === "COMMENTED" && !body && !inline) continue;
+    out.push({
+      id: n.id,
+      url: n.url,
+      type: "review",
+      state: n.state,
+      actor,
+      at: n.createdAt,
+      body,
+      inline,
+      reactions: groups(n),
+    });
+  }
+
+  return out.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+}
+
+function linkRefs(markdown, repo) {
+  return markdown
+    .split(/(```[\s\S]*?```|`[^`\n]*`)/)
+    .map((part, i) =>
+      i % 2
+        ? part
+        : part.replace(
+            /(^|[^\w/[\]#&`])(?:([\w.-]+\/[\w.-]+))?#(\d+)\b(?!\])/g,
+            (_m, before, other, number) =>
+              `${before}[${other ? `${other}#` : "#"}${number}](https://github.com/${other ?? repo}/pull/${number})`,
+          ),
+    )
+    .join("");
+}
+
+// The pull requests the list shows as waiting, in its order: by repo name, then as GitHub listed them.
+// After the review of `url`, the next one to show: the one after it, or the first when it was last.
+function nextWaiting(url) {
+  const settled = settledReviews();
+  const listed = items().filter(
+    (pr) => !settled[pr.url] && !isSnoozed(pr) && (!pr.isDraft || pr.assigned) && waitsForYou(pr),
+  );
+  const waiting = [...listed, ...inProgress().filter((p) => p.replied && !listed.some((pr) => pr.url === p.url))];
+  // Assigned to you comes first, as in the list.
+  const ordered = waiting
+    .map((pr, i) => ({ pr, i }))
+    .sort(
+      (a, b) =>
+        Number(Boolean(b.pr.assigned)) - Number(Boolean(a.pr.assigned)) ||
+        base(a.pr.repo).localeCompare(base(b.pr.repo), undefined, { sensitivity: "base" }) ||
+        a.i - b.i,
+    )
+    .map((e) => e.pr);
+  const at = ordered.findIndex((pr) => pr.url === url);
+  const rest = ordered.filter((pr) => pr.url !== url);
+  if (!rest.length) return null;
+
+  return at < 0 ? rest[0] : rest[at % rest.length];
+}
+
+function selectReview(url) {
+  setShared("reviews.selected", url);
+  setShared("reviews.selectedAt", Date.now());
+  run("layout.select", { stack: "views", child: "reviews-view" });
+}
+
+function isRefreshing() {
+  return (shared("reviews.refresh") ?? 0) > (shared("reviews.list")?.at ?? 0);
 }

@@ -2,54 +2,9 @@ import { div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { spaces, panes, run, openOverlay, theme, window, shared, setShared, layout, settings } from "herdr";
 
-function find(node, id) {
-  if (node?.id === id) return node;
-  for (const child of node?.children ?? []) {
-    const found = find(child, id);
-    if (found) return found;
-  }
-  return null;
-}
-
 export function initBar(view) {
   view.pressed = null;
   view.panels = JSON.parse(localStorage.getItem("panels") ?? "{}");
-}
-
-function syncPanel(view, space, panel, body, enabled) {
-  if (!space || !panel) return;
-  const now = panel.hidden ? null : (body?.active ?? null);
-  // Someone asked to open a panel on this session, like turning on auto-fix from the right-click menu: show it
-  // instead of restoring the session's saved panel. The request lasts 3 seconds, in the shared key panel.want.
-  const asked = shared("panel.want");
-  if (asked && asked.space === space.id && Date.now() - asked.at < 3000) {
-    view.panels[space.id] = asked.child;
-    setShared("panel.want", null);
-  }
-  if (space.id !== view.space) {
-    const first = view.space === undefined;
-    view.space = space.id;
-    view.pending = null;
-    if (!(first && !(space.id in view.panels))) {
-      const stored = view.panels[space.id] ?? null,
-        want = enabled.includes(stored) ? stored : null;
-      if (want !== now) {
-        view.pending = { want, until: Date.now() + 1000 };
-        if (want) {
-          run("layout.select", { stack: "panel-body", child: want });
-          run("layout.show", { id: "panel" });
-        } else run("layout.hide", { id: "panel" });
-        return;
-      }
-    }
-  }
-  if (view.pending) {
-    if (view.pending.want !== now && Date.now() < view.pending.until) return;
-    view.pending = null;
-  }
-  if (view.panels[space.id] === now) return;
-  view.panels[space.id] = now;
-  localStorage.setItem("panels", JSON.stringify(view.panels));
 }
 
 export function renderBar(view, isChat) {
@@ -75,6 +30,7 @@ export function renderBar(view, isChat) {
     const program =
       panes().find((p) => p.tab === c.id && p.program?.agent)?.program ?? panes().find((p) => p.tab === c.id)?.program;
     const name = /^tb\d+$/.test(c.name) ? (program?.name ?? "Terminal") : c.name;
+
     return h_flex()
       .id(`tab-${c.id}`)
       .h(29)
@@ -154,6 +110,7 @@ export function renderBar(view, isChat) {
   const toolButton = (id, label, icon) => {
     const tracked = (shared("tools.panes") ?? {})[`${space?.id}|${id}`];
     const on = Boolean(tracked) && panes().some((p) => p.pane === tracked);
+
     return h_flex()
       .id(`tool-${id}`)
       .h(26)
@@ -173,6 +130,7 @@ export function renderBar(view, isChat) {
   };
   const panelButton = (id, label, icon) => {
     const on = panel && !panel.hidden && body?.active === id;
+
     return h_flex()
       .id(`panel-${id}`)
       .h(26)
@@ -196,6 +154,7 @@ export function renderBar(view, isChat) {
       .child(svg(icon).size(14))
       .child(label);
   };
+
   return (
     h_flex()
       .size_full()
@@ -299,4 +258,50 @@ export function renderBar(view, isChat) {
           ),
       )
   );
+}
+
+function find(node, id) {
+  if (node?.id === id) return node;
+  for (const child of node?.children ?? []) {
+    const found = find(child, id);
+    if (found) return found;
+  }
+
+  return null;
+}
+
+function syncPanel(view, space, panel, body, enabled) {
+  if (!space || !panel) return;
+  const now = panel.hidden ? null : (body?.active ?? null);
+  // Someone asked to open a panel on this session, like turning on auto-fix from the right-click menu: show it
+  // instead of restoring the session's saved panel. The request lasts 3 seconds, in the shared key panel.want.
+  const asked = shared("panel.want");
+  if (asked && asked.space === space.id && Date.now() - asked.at < 3000) {
+    view.panels[space.id] = asked.child;
+    setShared("panel.want", null);
+  }
+  if (space.id !== view.space) {
+    const first = view.space === undefined;
+    view.space = space.id;
+    view.pending = null;
+    if (!(first && !(space.id in view.panels))) {
+      const stored = view.panels[space.id] ?? null,
+        want = enabled.includes(stored) ? stored : null;
+      if (want !== now) {
+        view.pending = { want, until: Date.now() + 1000 };
+        if (want) {
+          run("layout.select", { stack: "panel-body", child: want });
+          run("layout.show", { id: "panel" });
+        } else run("layout.hide", { id: "panel" });
+        return;
+      }
+    }
+  }
+  if (view.pending) {
+    if (view.pending.want !== now && Date.now() < view.pending.until) return;
+    view.pending = null;
+  }
+  if (view.panels[space.id] === now) return;
+  view.panels[space.id] = now;
+  localStorage.setItem("panels", JSON.stringify(view.panels));
 }
