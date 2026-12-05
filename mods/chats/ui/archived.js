@@ -12,7 +12,7 @@ export function archivedGroup(ctx, chats) {
     id: "chats-archived",
     title: `Archived · ${chats.length}`,
     open,
-    tip: `Archived chats are removed after ${durationLabel(keepDays())}, as set in Firehouse settings`,
+    tip: `Archived chats are removed after ${durationLabel(keepDays())}`,
     onToggle: () => setArchivedOpen(!open),
     action: open ? removeAllButton(t, chats) : null,
   });
