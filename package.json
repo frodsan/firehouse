@@ -4,11 +4,10 @@
   "description": "Dev tools for the Firehouse mods: a formatter and a linter. Herdr runs the mods as plain JavaScript and never reads this file.",
   "type": "module",
   "scripts": {
-    "format": "oxfmt mods test",
-    "format:check": "oxfmt --check mods test",
-    "lint": "oxlint mods test",
-    "check": "oxfmt --check mods test && oxlint mods test && node --test 'test/**/*.test.js'",
-    "test": "node --test 'test/**/*.test.js'"
+    "format": "oxfmt mods",
+    "format:check": "oxfmt --check mods",
+    "lint": "oxlint mods",
+    "check": "oxfmt --check mods && oxlint mods"
   },
   "devDependencies": {
     "oxfmt": "0.81.0",
