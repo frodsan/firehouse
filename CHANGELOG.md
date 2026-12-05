@@ -8,6 +8,10 @@ Read ~/.config/herdr-app/AGENTS.md, then add this layout from its latest release
 
 ## Unreleased
 
+### Enhancements
+
+- The command palette has "New chat".
+
 ### Bug fixes
 
 - Fix: "Remove all" in archived chats asks in a dialog that fits its text.

@@ -1,1 +1,5 @@
-{ "place": "none", "title": "Chats" }
+{
+  "place": "none",
+  "title": "Chats",
+  "palette": [{ "title": "New chat", "command": "chats.new", "group": "Firehouse", "words": "chat ask question" }]
+}
