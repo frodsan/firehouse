@@ -1,8 +1,8 @@
 import { View, div } from "gpui-kit";
-import { spaces, theme, shared, props } from "herdr";
+import { spaces, theme, props } from "herdr";
 
 import { AGENTS, agentOfChat, defaultAgent } from "./agents.js";
-import { readChats, spaceLinks, lastChange } from "./store.js";
+import { readChats, spaceLinks, lastChange, keepDays } from "./store.js";
 import { startWatch } from "./watch.js";
 import { list } from "./ui/list.js";
 
@@ -95,5 +95,5 @@ function durationLabel(days) {
 }
 
 function keepLabel() {
-  return durationLabel(shared("firehouse.settings")?.archivedDays ?? 7);
+  return durationLabel(keepDays());
 }

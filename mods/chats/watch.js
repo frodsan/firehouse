@@ -1,4 +1,4 @@
-import { spaces, panes, run, hc, shared, nextCommand, openOverlay } from "herdr";
+import { spaces, panes, run, hc, nextCommand, openOverlay } from "herdr";
 import { AGENTS, agentOfChat, agentOfPane, defaultAgent, isAgentPane, quickAsk } from "./agents.js";
 import {
   CHATS_CWD,
@@ -22,6 +22,7 @@ import {
   takeRequests,
   announceChange,
   firstStartSinceBoot,
+  keepDays,
 } from "./store.js";
 
 const SECOND = 1000;
@@ -311,10 +312,6 @@ function every(cx, ms, job) {
         busy = false;
       });
   });
-}
-
-function keepDays() {
-  return shared("firehouse.settings")?.archivedDays ?? 7;
 }
 
 function spaceById(id) {

@@ -1,5 +1,5 @@
-import { exec, home, shared } from "herdr";
-import { CHATS_CWD } from "./store.js";
+import { exec, home } from "herdr";
+import { CHATS_CWD, settings, installedAgents } from "./store.js";
 
 const AGENT_ORDER = ["claude", "opencode"];
 // Chats from before agents have no agent, and all of them ran Claude Code.
@@ -23,9 +23,9 @@ export const AGENTS = {
     newId: newUuid,
     resume: (id) => ["claude", "--resume", id],
 
-    quickFlags(settings) {
-      const model = settings.quickModel ?? "haiku";
-      const effort = settings.quickEffort ?? "low";
+    quickFlags() {
+      const model = settings().quickModel ?? "haiku";
+      const effort = settings().quickEffort ?? "low";
 
       return ["--model", model, ...(effort ? ["--effort", effort] : [])];
     },
@@ -102,11 +102,12 @@ export const AGENTS = {
     newId: () => `ses_fh${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`,
     resume: (id) => ["opencode", "--session", id],
 
-    quickFlags(settings) {
-      const model = settings.opencodeQuickModel || shared("firehouse.agents")?.opencodeQuick;
+    quickFlags() {
+      const model = settings().opencodeQuickModel || installedAgents().opencodeQuick;
       if (!model) return [];
+      const effort = settings().opencodeQuickEffort;
 
-      return ["--model", `${model}${settings.opencodeQuickEffort ? `#${settings.opencodeQuickEffort}` : ""}`];
+      return ["--model", `${model}${effort ? `#${effort}` : ""}`];
     },
     // The run answers with one JSON event per line, and leaves an archived session, which quickAsk deletes.
     quick: (prompt, flags) => ({
@@ -170,8 +171,8 @@ export function agentOfPane(pane) {
 // The setting codingAgent is "auto" or an agent ID. Auto, or an agent that is not installed, picks the first
 // installed one. Before the sessions mod has checked what is installed, it is the agent for old chats.
 export function defaultAgent() {
-  const setting = shared("firehouse.settings")?.codingAgent;
-  const found = shared("firehouse.agents") ?? {};
+  const setting = settings().codingAgent;
+  const found = installedAgents();
   if (!found.at) return AGENTS[setting] ?? AGENTS[AGENT_FOR_OLD_CHATS];
   if (found[setting]) return AGENTS[setting];
 
@@ -179,7 +180,7 @@ export function defaultAgent() {
 }
 
 export async function quickAsk(agent, prompt) {
-  const q = agent.quick(prompt, agent.quickFlags(shared("firehouse.settings") ?? {}));
+  const q = agent.quick(prompt, agent.quickFlags());
   const r = await shellRun(q.script, q.args).catch(() => null);
   if (!r) return "";
   const session = q.session?.(r.stdout ?? "");

@@ -9,6 +9,9 @@ const REMOVING = "chats.removing";
 const CHANGED = "chats.changed";
 const REQUESTS = "chats.requests";
 const BOOT = "chats.bootResumed";
+// Written by other mods: the Firehouse settings, and which agents the sessions mod found installed.
+const SETTINGS = "firehouse.settings";
+const INSTALLED_AGENTS = "firehouse.agents";
 // A view preference, not data both copies need, so it stays in Herdr's local storage, one per app.
 const ARCHIVED_OPEN = "chats.archived.open";
 
@@ -101,6 +104,10 @@ export function takeRemovals() {
 
   return Array.isArray(ids) ? ids : [ids];
 }
+
+export const settings = () => shared(SETTINGS) ?? {};
+export const installedAgents = () => shared(INSTALLED_AGENTS) ?? {};
+export const keepDays = () => settings().archivedDays ?? 7;
 
 export const archivedOpen = () => localStorage.getItem(ARCHIVED_OPEN) === "1";
 export const setArchivedOpen = (open) => localStorage.setItem(ARCHIVED_OPEN, open ? "1" : "0");
