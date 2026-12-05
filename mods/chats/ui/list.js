@@ -3,12 +3,12 @@ import { h_flex, v_flex } from "gpui-base";
 import { run } from "herdr";
 import { iconButton } from "./icon_button.js";
 import { row } from "./row.js";
-import { archived } from "./archived.js";
+import { archivedGroup } from "./archived.js";
 
 export function list(ctx) {
   const { t } = ctx;
   const active = ctx.chats.filter((c) => !c.archivedAt);
-  const old = ctx.chats.filter((c) => c.archivedAt).sort((a, b) => b.archivedAt - a.archivedAt);
+  const archived = ctx.chats.filter((c) => c.archivedAt);
 
   return v_flex()
     .size_full()
@@ -34,7 +34,7 @@ export function list(ctx) {
               ),
             )
             .children(active.map((chat) => row(ctx, chat)))
-            .children(archived(ctx, old)),
+            .children(archivedGroup(ctx, archived)),
         ),
     );
 }

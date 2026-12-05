@@ -3,8 +3,9 @@ import { request } from "../store.js";
 import { groupHeader } from "./group_header.js";
 import { row } from "./row.js";
 
-export function archived(ctx, chats) {
+export function archivedGroup(ctx, chats) {
   if (!chats.length) return [];
+  const newestFirst = [...chats].sort((a, b) => b.archivedAt - a.archivedAt);
   const { t, archivedOpen } = ctx;
   const head = groupHeader(t, {
     id: "chats-archived",
@@ -15,7 +16,7 @@ export function archived(ctx, chats) {
     action: archivedOpen ? removeAllButton(t, chats) : null,
   });
 
-  return archivedOpen ? [head, ...chats.map((chat) => row(ctx, chat))] : [head];
+  return archivedOpen ? [head, ...newestFirst.map((chat) => row(ctx, chat))] : [head];
 }
 
 function removeAllButton(t, chats) {
