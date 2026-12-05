@@ -2,8 +2,15 @@
   "$schema": "./node_modules/oxlint/configuration_schema.json",
   "overrides": [
     {
-      "files": ["mods/chats/**"],
-      "rules": { "no-nested-ternary": "error" }
+      "files": [
+        "mods/chats/**",
+        "mods/shortcuts/**",
+        "mods/custom-commands/**",
+        "mods/firehouse-settings/**"
+      ],
+      "rules": {
+        "no-nested-ternary": "error"
+      }
     }
   ]
 }

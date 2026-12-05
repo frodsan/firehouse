@@ -73,6 +73,7 @@ export default class Chats extends View {
 
   render() {
     if (props()?.watch) return div();
+
     return list(this.context());
   }
 }

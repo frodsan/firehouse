@@ -15,51 +15,15 @@ import {
   theme,
 } from "herdr";
 
-const list = () => shared("commands.list") ?? [];
-const setList = (commands) => setShared("commands.list", commands);
-const openEditor = () =>
-  openOverlay({ mod: "custom-commands", kind: "dialog", width: 620, height: 520, props: { editor: true } });
-
-const LOCAL = () => `${appHome()}/mods/custom-commands-local`;
 const STUB =
   'import { View, div } from "gpui-kit";\n\nexport default class CustomCommandsLocal extends View {\n  render() {\n    return div();\n  }\n}\n';
-
-async function loginShell() {
-  const r = await exec("sh", ["-c", "dscl . -read \"/Users/$USER\" UserShell 2>/dev/null | awk '{print $2}'"]).catch(
-    () => null,
-  );
-  return r?.stdout.trim() || "/bin/zsh";
-}
-
-async function writeFile(path, text) {
-  const current = await readTextFile(path).catch(() => null);
-  if (current !== text) await writeTextFile(path, text, current);
-}
-
-async function publish(commands) {
-  const shell = await loginShell();
-  const palette = commands
-    .filter((c) => c.title?.trim() && c.command?.trim())
-    .map((c) => ({
-      title: c.title.trim(),
-      command: "terminal.open",
-      args: { argv: [shell, "-ilc", c.command], place: "right", name: c.title.trim() },
-      group: "Commands",
-      words: c.command,
-    }));
-  await exec("mkdir", ["-p", LOCAL()]);
-  await writeFile(
-    `${LOCAL()}/mod.json`,
-    `${JSON.stringify({ place: "none", title: "Custom commands on this machine", palette }, null, 2)}\n`,
-  );
-  await writeFile(`${LOCAL()}/main.js`, STUB);
-}
 
 export default class CustomCommands extends View {
   init(_props, cx) {
     if (props()?.editor) {
       this.commandFields = {};
       for (const command of list()) this.makeCommandFields(command);
+
       return;
     }
     if (checking()) return;
@@ -86,6 +50,7 @@ export default class CustomCommands extends View {
     const field = (key, placeholder) => {
       const state = InputState.new({ value: command[key] ?? "", placeholder });
       state.on("change", () => this.updateCommand(command.id, { [key]: state.value() }));
+
       return state;
     };
     this.commandFields[command.id] = {
@@ -109,6 +74,7 @@ export default class CustomCommands extends View {
       delete this.commandFields[id];
       setList(commands.filter((c) => c.id !== id));
     };
+
     return v_flex()
       .gap(10)
       .children(
@@ -177,6 +143,7 @@ export default class CustomCommands extends View {
         .bg(t.background)
         .text_size(12.5)
         .text_color(t.foreground);
+
     return v_flex()
       .id("custom-commands")
       .size_full()
@@ -224,6 +191,55 @@ export default class CustomCommands extends View {
 
   render() {
     if (props()?.editor) return this.renderEditor();
+
     return div();
   }
+}
+
+function list() {
+  return shared("commands.list") ?? [];
+}
+
+function setList(commands) {
+  return setShared("commands.list", commands);
+}
+
+function openEditor() {
+  return openOverlay({ mod: "custom-commands", kind: "dialog", width: 620, height: 520, props: { editor: true } });
+}
+
+function LOCAL() {
+  return `${appHome()}/mods/custom-commands-local`;
+}
+
+async function loginShell() {
+  const r = await exec("sh", ["-c", "dscl . -read \"/Users/$USER\" UserShell 2>/dev/null | awk '{print $2}'"]).catch(
+    () => null,
+  );
+
+  return r?.stdout.trim() || "/bin/zsh";
+}
+
+async function writeFile(path, text) {
+  const current = await readTextFile(path).catch(() => null);
+  if (current !== text) await writeTextFile(path, text, current);
+}
+
+async function publish(commands) {
+  const shell = await loginShell();
+  const palette = commands
+    .filter((c) => c.title?.trim() && c.command?.trim())
+    .map((c) => ({
+      title: c.title.trim(),
+      command: "terminal.open",
+      args: { argv: [shell, "-ilc", c.command], place: "right", name: c.title.trim() },
+      group: "Commands",
+      words: c.command,
+    }));
+  await exec("mkdir", ["-p", LOCAL()]);
+  await writeFile(
+    `${LOCAL()}/mod.json`,
+    `${JSON.stringify({ place: "none", title: "Custom commands on this machine", palette }, null, 2)}\n`,
+  );
+  await writeFile(`${LOCAL()}/main.js`, STUB);
 }

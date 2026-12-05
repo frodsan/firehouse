@@ -3,23 +3,6 @@ import { v_flex, h_flex } from "gpui-base";
 import { keys, theme, props, closeOverlay } from "herdr";
 
 const KEY_MODIFIERS = { ctrl: "⌃", alt: "⌥", shift: "⇧", cmd: "⌘" };
-function keyOf(action) {
-  return keys().find((k) => k.action === action || k.action.startsWith(`${action}:`))?.keys ?? null;
-}
-function prettyKey(combo) {
-  const parts = combo.split(" ")[0].split("-");
-  const key = parts.pop();
-  const mods = Object.keys(KEY_MODIFIERS)
-    .filter((m) => parts.includes(m))
-    .map((m) => KEY_MODIFIERS[m])
-    .join("");
-  return (
-    mods +
-    ({ up: "↑", down: "↓", left: "←", right: "→", enter: "↵", escape: "Esc", "/": "/", ",": "," }[key] ??
-      key.toUpperCase())
-  );
-}
-const keyLabel = (action) => (keyOf(action) ? prettyKey(keyOf(action)) : null);
 
 export default class Shortcuts extends View {
   render() {
@@ -93,6 +76,7 @@ export default class Shortcuts extends View {
         .font_medium()
         .text_color(t.dim)
         .child(text.toUpperCase());
+
     return v_flex()
       .id("shortcuts")
       .size_full()
@@ -133,4 +117,26 @@ export default class Shortcuts extends View {
           .child("Change any key in ~/.config/herdr-app/keys.json. This list follows it."),
       );
   }
+}
+
+function keyOf(action) {
+  return keys().find((k) => k.action === action || k.action.startsWith(`${action}:`))?.keys ?? null;
+}
+function prettyKey(combo) {
+  const parts = combo.split(" ")[0].split("-");
+  const key = parts.pop();
+  const mods = Object.keys(KEY_MODIFIERS)
+    .filter((m) => parts.includes(m))
+    .map((m) => KEY_MODIFIERS[m])
+    .join("");
+
+  return (
+    mods +
+    ({ up: "↑", down: "↓", left: "←", right: "→", enter: "↵", escape: "Esc", "/": "/", ",": "," }[key] ??
+      key.toUpperCase())
+  );
+}
+
+function keyLabel(action) {
+  return keyOf(action) ? prettyKey(keyOf(action)) : null;
 }

@@ -28,29 +28,6 @@ const DEFAULTS = {
 const AGENT_IDS = ["claude", "opencode"];
 const AGENT_NAMES = { claude: "Claude Code", opencode: "opencode" };
 const EFFORT_NAMES = { low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max" };
-// Which agents are installed, from the sessions mod. The agent in use is the chosen one when installed, else the first installed.
-const agents = () => shared("firehouse.agents") ?? {};
-const agentInUse = () => {
-  const chosen = (shared("firehouse.settings") ?? {}).codingAgent;
-  const found = agents();
-  if (!found.at) return chosen && chosen !== "auto" ? chosen : "claude";
-  if (chosen && chosen !== "auto" && found[chosen]) return chosen;
-  return AGENT_IDS.find((id) => found[id]) ?? "claude";
-};
-const conf = () => ({ ...DEFAULTS, ...shared("firehouse.settings") });
-const setConf = (change) => setShared("firehouse.settings", { ...shared("firehouse.settings"), ...change });
-// A newer Firehouse release, from the keys the sessions mod saves.
-function newerVersion(a, b) {
-  const pa = String(a).split(".").map(Number);
-  const pb = String(b).split(".").map(Number);
-  for (let i = 0; i < 3; i++) if ((pa[i] ?? 0) !== (pb[i] ?? 0)) return (pa[i] ?? 0) > (pb[i] ?? 0);
-  return false;
-}
-function updateVersion() {
-  const latest = shared("firehouse.latest")?.version;
-  const installed = shared("firehouse.seenVersion");
-  return latest && installed && newerVersion(latest, installed) ? latest : null;
-}
 const SETTLED_DAYS = [1, 3, 7];
 const REFRESH_MINUTES = [5, 10, 30, 60];
 const KEEP_DAYS = [1, 3, 7];
@@ -64,23 +41,6 @@ const SPANS = {
   reviewsKeepDays: { unit: DAY, min: MINUTE, chips: KEEP_DAYS },
 };
 const SPAN_UNITS = { w: 7 * DAY, d: DAY, h: 60 * MINUTE, m: MINUTE };
-const parseSpan = (text) => {
-  const value = text.trim().toLowerCase().replace(/\s+/g, "");
-  if (!/^(\d+(\.\d+)?[wdhm])+$/.test(value)) return null;
-  let ms = 0;
-  for (const part of value.match(/\d+(\.\d+)?[wdhm]/g)) ms += parseFloat(part) * SPAN_UNITS[part[part.length - 1]];
-  return ms;
-};
-const formatSpan = (ms) => {
-  const parts = [];
-  let left = Math.round(ms / MINUTE) * MINUTE;
-  for (const unit of ["d", "h", "m"]) {
-    const n = Math.floor(left / SPAN_UNITS[unit]);
-    if (n) parts.push(n + unit);
-    left -= n * SPAN_UNITS[unit];
-  }
-  return parts.join(" ") || "0m";
-};
 
 const USAGE_SCRIPT =
   'PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"; find "$HOME/.claude/projects" -name "*.jsonl" -mtime -8 -print0 | xargs -0 grep -h output_tokens 2>/dev/null | jq -nc --arg today "$1" --arg week "$2" "$3"';
@@ -97,18 +57,6 @@ const USAGE_JQ = [
   "    | if $m.timestamp >= $today then .rows[$k].today = add(.rows[$k].today; $n) else . end",
   "  end) | .rows",
 ].join(" ");
-const tokens = (n) =>
-  n >= 1e9
-    ? `${(n / 1e9).toFixed(1)}B`
-    : n >= 1e6
-      ? `${(n / 1e6).toFixed(1)}M`
-      : n >= 1e3
-        ? `${Math.round(n / 1e3)}K`
-        : String(n);
-const modelName = (id) => {
-  const m = id.match(/claude-([a-z]+)-(\d+)-(\d+)/);
-  return m ? `${m[1][0].toUpperCase()}${m[1].slice(1)} ${m[2]}.${m[3]}` : id;
-};
 
 export default class Settings extends View {
   init(_props, cx) {
@@ -143,6 +91,7 @@ export default class Settings extends View {
       if (r?.code !== 0) {
         this.usage = this.usage ?? {};
         cx.notify();
+
         return;
       }
       try {
@@ -199,10 +148,11 @@ export default class Settings extends View {
       .px(8)
       .rounded(6)
       .border_1()
-      .border_color(this.spanBad[key] ? t.blocked : custom ? t.accent : t.input)
+      .border_color(fieldBorder(t, this.spanBad[key], custom))
       .bg(t.background)
       .text_size(12.5)
       .text_color(t.foreground);
+
     return h_flex().gap(4).flex_wrap().items_center().children(chips).child(div().w(6)).child(field);
   }
 
@@ -237,15 +187,16 @@ export default class Settings extends View {
     rows.push(
       div().text_size(11.5).text_color(t.dim).child("From your Claude transcripts. ↑ input, cache included. ↓ output."),
     );
+
     return rows;
   }
 
   rateRow(r, label, hint, row, t) {
     if (!r) return div();
     const share = r.limit ? Math.min(1, r.used / r.limit) : 0;
-    const color = share > 0.9 ? t.blocked : share > 0.6 ? t.working : t.done;
     const reset = new Date(r.reset * 1000);
     const at = `${reset.getHours()}:${String(reset.getMinutes()).padStart(2, "0")}`;
+
     return row(
       `${label} · ${r.used.toLocaleString()} of ${r.limit.toLocaleString()} used`,
       `${hint} Resets at ${at}.`,
@@ -258,7 +209,7 @@ export default class Settings extends View {
           div()
             .h_full()
             .rounded(3)
-            .bg(color)
+            .bg(usageColor(t, share))
             .w(`${Math.max(2, Math.round(share * 100))}%`),
         ),
     );
@@ -326,6 +277,7 @@ export default class Settings extends View {
         [false, "Off"],
       ]);
     const days = (d) => (d === 1 ? "1 day" : d + " days");
+
     return v_flex()
       .id("settings")
       .size_full()
@@ -438,6 +390,7 @@ export default class Settings extends View {
                     const models = agents().opencodeModels ?? [];
                     const auto = models.find((m) => m.ref === agents().opencodeQuick);
                     const current = models.find((m) => m.ref === (c.opencodeQuickModel || agents().opencodeQuick));
+
                     return [
                       row(
                         "Model",
@@ -660,4 +613,89 @@ export default class Settings extends View {
           ),
       );
   }
+}
+
+// Which agents are installed, from the sessions mod. The agent in use is the chosen one when installed, else the first installed.
+function agents() {
+  return shared("firehouse.agents") ?? {};
+}
+
+function agentInUse() {
+  const chosen = (shared("firehouse.settings") ?? {}).codingAgent;
+  const found = agents();
+  if (!found.at) return chosen && chosen !== "auto" ? chosen : "claude";
+  if (chosen && chosen !== "auto" && found[chosen]) return chosen;
+
+  return AGENT_IDS.find((id) => found[id]) ?? "claude";
+}
+
+function conf() {
+  return { ...DEFAULTS, ...shared("firehouse.settings") };
+}
+
+function setConf(change) {
+  return setShared("firehouse.settings", { ...shared("firehouse.settings"), ...change });
+}
+// A newer Firehouse release, from the keys the sessions mod saves.
+function newerVersion(a, b) {
+  const pa = String(a).split(".").map(Number);
+  const pb = String(b).split(".").map(Number);
+  for (let i = 0; i < 3; i++) if ((pa[i] ?? 0) !== (pb[i] ?? 0)) return (pa[i] ?? 0) > (pb[i] ?? 0);
+
+  return false;
+}
+function updateVersion() {
+  const latest = shared("firehouse.latest")?.version;
+  const installed = shared("firehouse.seenVersion");
+
+  return latest && installed && newerVersion(latest, installed) ? latest : null;
+}
+
+function parseSpan(text) {
+  const value = text.trim().toLowerCase().replace(/\s+/g, "");
+  if (!/^(\d+(\.\d+)?[wdhm])+$/.test(value)) return null;
+  let ms = 0;
+  for (const part of value.match(/\d+(\.\d+)?[wdhm]/g)) ms += parseFloat(part) * SPAN_UNITS[part[part.length - 1]];
+
+  return ms;
+}
+
+function formatSpan(ms) {
+  const parts = [];
+  let left = Math.round(ms / MINUTE) * MINUTE;
+  for (const unit of ["d", "h", "m"]) {
+    const n = Math.floor(left / SPAN_UNITS[unit]);
+    if (n) parts.push(n + unit);
+    left -= n * SPAN_UNITS[unit];
+  }
+
+  return parts.join(" ") || "0m";
+}
+
+function tokens(n) {
+  if (n >= 1e9) return `${(n / 1e9).toFixed(1)}B`;
+  if (n >= 1e6) return `${(n / 1e6).toFixed(1)}M`;
+  if (n >= 1e3) return `${Math.round(n / 1e3)}K`;
+
+  return String(n);
+}
+
+function modelName(id) {
+  const m = id.match(/claude-([a-z]+)-(\d+)-(\d+)/);
+
+  return m ? `${m[1][0].toUpperCase()}${m[1].slice(1)} ${m[2]}.${m[3]}` : id;
+}
+
+function fieldBorder(t, bad, custom) {
+  if (bad) return t.blocked;
+  if (custom) return t.accent;
+
+  return t.input;
+}
+
+function usageColor(t, share) {
+  if (share > 0.9) return t.blocked;
+  if (share > 0.6) return t.working;
+
+  return t.done;
 }
